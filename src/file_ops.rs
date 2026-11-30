@@ -284,12 +284,11 @@ pub fn execute_transfer_sync(
             continue;
         }
 
-        let mut progress_bytes = |chunk: u64| {
-            done_bytes = done_bytes.saturating_add(chunk);
-        };
-
         match mode {
             TransferMode::Copy => {
+                let mut progress_bytes = |chunk: u64| {
+                    done_bytes = done_bytes.saturating_add(chunk);
+                };
                 let copy_res = if item.is_dir {
                     copy_dir_recursive(&item.src, &final_dst, cancel, &mut progress_bytes)
                 } else {
@@ -327,6 +326,9 @@ pub fn execute_transfer_sync(
                     done_bytes = done_bytes.saturating_add(item.size);
                     res.succeeded += 1;
                 } else {
+                    let mut progress_bytes = |chunk: u64| {
+                        done_bytes = done_bytes.saturating_add(chunk);
+                    };
                     let copy_res = if item.is_dir {
                         copy_dir_recursive(&item.src, &final_dst, cancel, &mut progress_bytes)
                     } else {

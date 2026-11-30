@@ -1509,7 +1509,7 @@ impl ReStemApp {
 
     fn update_status_summary(&mut self) {
         let p = self.active();
-        self.status_msg = match self.lang {
+        let msg = match self.lang {
             Lang::Ru => format!(
                 "Показано: {} (из {})  •  Выбрано: {}  •  К переименованию: {}{}",
                 p.preview_rows.len(),
@@ -1535,6 +1535,7 @@ impl ReStemApp {
                 }
             ),
         };
+        self.status_msg = msg;
     }
 
     fn poll_background_tasks(&mut self, ctx: &egui::Context) {
@@ -1821,7 +1822,7 @@ impl ReStemApp {
     }
 
     fn trigger_inline_rename_selected(&mut self) {
-        let target_row = self
+        let target = self
             .selected_path
             .as_ref()
             .and_then(|sel| {
@@ -1830,11 +1831,12 @@ impl ReStemApp {
                     .iter()
                     .find(|r| &r.old_path == sel)
             })
-            .or_else(|| self.active().preview_rows.iter().find(|r| r.included));
+            .or_else(|| self.active().preview_rows.iter().find(|r| r.included))
+            .map(|row| (row.old_path.clone(), row.new_name.clone()));
 
-        if let Some(row) = target_row {
-            self.editing_row_path = Some(row.old_path.clone());
-            self.editing_row_text = row.new_name.clone();
+        if let Some((path, name)) = target {
+            self.editing_row_path = Some(path);
+            self.editing_row_text = name;
         }
     }
 
@@ -3007,6 +3009,7 @@ impl eframe::App for ReStemApp {
                             ),
                         });
 
+                        let active_root = self.active().current_dir.clone();
                         egui::ScrollArea::vertical()
                             .id_salt("dup_groups_scroll")
                             .max_height(260.0)
@@ -3024,8 +3027,7 @@ impl eframe::App for ReStemApp {
                                         ));
                                         for p in &g.paths {
                                             let mut is_chk = self.dup_checked.contains(p);
-                                            let disp = if let Some(root) = &self.active().current_dir
-                                            {
+                                            let disp = if let Some(root) = &active_root {
                                                 p.strip_prefix(root)
                                                     .map(|rp| rp.display().to_string())
                                                     .unwrap_or_else(|_| p.display().to_string())
@@ -3854,7 +3856,8 @@ impl eframe::App for ReStemApp {
                     lang.tr("▼ По убыв.", "▼ Desc")
                 };
                 if ui.button(dir_btn_label).clicked() {
-                    self.active_mut().sort_asc = !self.active().sort_asc;
+                    let cur = self.active().sort_asc;
+                    self.active_mut().sort_asc = !cur;
                     needs_recalc = true;
                 }
 
