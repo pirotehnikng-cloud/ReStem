@@ -1,5 +1,30 @@
 # История изменений / Changelog — ReStem
 
+## [v1.6.0] — 2026-12-01
+### 🇷🇺 Что нового
+* **Двухпанельный режим (Total Commander Mode):**
+  * Опциональное переключение кнопкой **«◫ 2 панели»** (`Ctrl+2`) разделяет рабочую область на две независимые панели (**Левую** и **Правую**) с подсветкой активной панели.
+  * Кнопки быстрого сворачивания боковых панелей (`👁` и `🛠`) для работы с двумя таблицами во всю ширину экрана.
+  * Для каждой панели доступны быстрый выбор дисков (`C:`, `D:`, …), кнопка `⬆ ..`, редактируемая адресная строка, свой фильтр поиска, сортировка и вход в папки по двойному клику.
+* **Файловые операции Total Commander (`F3` / `F5` / `F6` / `F7` / `F8`):**
+  * Нижняя панель функциональных клавиш и горячие клавиши: `F3` (Просмотр), `F5` (Копировать в противоположную панель), `F6` (Переместить, включая перенос между разными дисками), `Shift+F6` (Быстрое переименование строки), `F7` (Создать папку), `F8` / `Del` (Удалить в Корзину), `Tab` (Сменить панель), `Ctrl+U` (Поменять панели местами), `Ctrl+=` (Открыть ту же папку во второй панели).
+  * **Копирование и перенос с переименованием по правилам ReStem:** в окне `F5` / `F6` можно сразу применить текущие теги EXIF / MediaInfo / аудио и раскладку по подпапкам при копировании или перемещении в другую панель, с выбором политики конфликтов (`Автосуффикс _1/_2`, `Пропустить`, `Перезаписать`), прогресс-баром и кнопкой отмены.
+* **Сравнение папок (`⇄ Сравнить`):**
+  * Наглядная подсветка и пометка файлов в обеих панелях: `★ Уникальный`, `▲ Новее`, `▼ Старее`, `≠ Отличается размер`.
+
+### 🇬🇧 What's New
+* **Total Commander-Style Dual-Pane Mode:**
+  * Optional **◫ Dual Pane** toggle (`Ctrl+2`) splits the workspace into independent **Left** and **Right** file panes with active-pane highlighting.
+  * Added collapsible sidebar buttons (`👁` and `🛠`) so both panes can use the full window width.
+  * Each pane features drive buttons (`C:`, `D:`, …), `⬆ ..` parent navigation, editable path bar, independent filter/sort, and double-click folder traversal.
+* **Total Commander File Operations (`F3` / `F5` / `F6` / `F7` / `F8`):**
+  * Bottom function-key bar and shortcuts: `F3` (View), `F5` (Copy to opposite pane), `F6` (Move, including cross-volume fallback), `Shift+F6` (Inline Rename), `F7` (New Folder), `F8` / `Del` (Move to Recycle Bin), `Tab` (Switch pane), `Ctrl+U` (Swap panes), `Ctrl+=` (Mirror active folder to opposite pane).
+  * **Copy/Move with ReStem Rename Rules:** apply EXIF / MediaInfo / Audio tags and subfolder organization directly during `F5` / `F6` transfer with conflict policy (`Auto-suffix _1/_2`, `Skip`, `Overwrite`), live progress bar, and cancel button.
+* **Folder Comparison (`⇄ Compare`):**
+  * Highlights differences across both panes: `★ Unique`, `▲ Newer`, `▼ Older`, and `≠ Different size`.
+
+---
+
 ## [v1.5.0] — 2026-11-24
 ### 🇷🇺 Что нового
 * **Аудио-теги (ID3v2 / ID3v1 / FLAC / OGG / Opus / M4A / WAV) и обложки треков:**

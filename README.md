@@ -13,7 +13,7 @@
 
 <br>
 
-[![Скачать ReStem v1.5.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.5.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.5.0.exe)
+[![Скачать ReStem v1.6.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.6.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.6.0.exe)
 
 <br>
 
@@ -27,7 +27,12 @@
 
 **ReStem** — это легковесная нативная десктопная утилита для пакетного переименования файлов и каталогов, написанная на языке **Rust** с использованием графического движка `eframe` (`egui`). Программа работает из единого портативного `.exe` файла, запускается за миллисекунды, не требует установки сторонних библиотек и плавно отображает десятки тысяч объектов благодаря виртуальной таблице.
 
-### ✨ Ключевые возможности (v1.5.0)
+### ✨ Ключевые возможности (v1.6.0)
+
+* **Опциональный двухпанельный режим (Total Commander):**
+  * Кнопка **«◫ 2 панели»** (`Ctrl+2`) включает две независимые файловые панели с выбором дисков (`C:`, `D:`, …), адресной строкой, сворачиваемыми боковыми панелями (`👁` / `🛠`) и нижней панелью клавиш (`F3 Просмотр`, `F5 Копировать`, `F6 Переместить`, `Shift+F6 Переим.`, `F7 Новая папка`, `F8 В корзину`, `Tab`).
+  * **Копирование/перенос с переименованием по правилам ReStem:** файлы с флешки или камеры можно копировать/переносить во вторую панель сразу с применением тегов EXIF / MediaInfo / аудио и раскладкой по подпапкам, с фоновым прогресс-баром, отменой и защитой от перезаписи.
+  * **Сравнение папок (`⇄ Сравнить`):** подсветка уникальных (`★`), более новых (`▲`), более старых (`▼`) и отличающихся по размеру (`≠`) файлов, а также быстрый обмен (`Ctrl+U`) и зеркалирование (`Ctrl+=`) панелей.
 
 * **Умные теги (Smart Tags), EXIF (JPEG/HEIC/WebP/PNG/RAW), MediaInfo и Аудио:**
   * Динамическая подстановка переменных прямо в полях префикса, суффикса, вставки по позиции, замены и шаблона подпапок:
@@ -97,21 +102,24 @@
 
 | Сочетание клавиш | Действие |
 |---|---|
+| `Ctrl + 2` | Включить/выключить двухпанельный режим (Total Commander) |
+| `Tab` / `Ctrl + U` / `Ctrl + =` | Сменить активную панель / Поменять панели / Открыть папку во 2-й панели |
+| `F3` / `F5` / `F6` / `Shift+F6` / `F7` / `F8` | Просмотр / Копировать / Переместить / Переим. / Новая папка / В корзину |
 | `Ctrl + O` | Открыть диалог выбора папки |
-| `F5` | Обновить список файлов и папок |
+| `Ctrl + R` / `F5` (в 1-панельном) | Обновить список файлов и папок |
 | `Ctrl + Enter` | Применить переименование |
 | `Ctrl + Z` | Многошаговый откат последнего переименования (Undo) |
 | `Delete` | Переместить отмеченные галочками объекты в Корзину Windows |
-| `Двойной клик мышью` | Открыть файл или папку в стандартной программе Windows |
+| `Двойной клик мышью` | Войти в папку (в 2-панельном) или открыть файл в системе |
 
 ---
 
 ### 🚀 Скачивание и запуск
 
-1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.5.0.exe`)**](../../releases/latest/download/restem_1.5.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
-2. Запустите `restem_1.5.0.exe` — установка не требуется.
+1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.6.0.exe`)**](../../releases/latest/download/restem_1.6.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
+2. Запустите `restem_1.6.0.exe` — установка не требуется.
 3. Нажмите **«📁 Папка...»** (`Ctrl+O`), перетащите каталог мышью в окно программы или откройте папку через контекстное меню Проводника Windows.
-4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.5.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
+4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.6.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
 
 ---
 
@@ -130,7 +138,12 @@
 
 **ReStem** is a lightweight, native desktop utility for batch renaming files and directories, built in **Rust** using the `eframe` (`egui`) immediate-mode GUI framework. It runs from a single portable `.exe` with zero external dependencies, launches instantaneously, and smoothly handles tens of thousands of items using virtual table rendering.
 
-### ✨ Key Features (v1.5.0)
+### ✨ Key Features (v1.6.0)
+
+* **Optional Dual-Pane Mode (Total Commander Style):**
+  * Toggle **◫ Dual Pane** (`Ctrl+2`) to split the center workspace into two independent file panes with drive buttons (`C:`, `D:`, …), editable path bar, collapsible sidebars (`👁` / `🛠`), and a bottom function-key bar (`F3 View`, `F5 Copy`, `F6 Move`, `Shift+F6 Rename`, `F7 New Folder`, `F8 Trash`, `Tab`).
+  * **Copy/Move with ReStem Rename Rules:** apply EXIF, Video MediaInfo, Audio tags, and subfolder organization directly while copying or moving files to the opposite pane, complete with a streaming progress bar, cancel button, and conflict policy (`Auto-suffix`, `Skip`, `Overwrite`).
+  * **Folder Comparison (`⇄ Compare`):** highlights unique (`★`), newer (`▲`), older (`▼`), and size-different (`≠`) files across panes, plus quick Swap (`Ctrl+U`) and Mirror (`Ctrl+=`).
 
 * **Smart Tags, Extended EXIF (JPEG/HEIC/WebP/PNG/RAW), Video MediaInfo & Audio Tags:**
   * Dynamically insert metadata variables into Prefix, Suffix, Index Insertion, Replacement, and Subfolder Organize templates:
@@ -195,21 +208,24 @@
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl + 2` | Toggle Dual-Pane mode (Total Commander style) |
+| `Tab` / `Ctrl + U` / `Ctrl + =` | Switch active pane / Swap panes / Mirror active folder |
+| `F3` / `F5` / `F6` / `Shift+F6` / `F7` / `F8` | View / Copy / Move / Inline Rename / New Folder / Trash |
 | `Ctrl + O` | Open folder selection dialog |
-| `F5` | Refresh current directory |
+| `Ctrl + R` / `F5` (single-pane) | Refresh active directory |
 | `Ctrl + Enter` | Apply rename changes |
 | `Ctrl + Z` | Multi-step Undo (up to 20 batch operations) |
 | `Delete` | Move checked items to Windows Recycle Bin |
-| `Double-Click` | Open file or folder in default Windows application |
+| `Double-Click` | Enter folder (dual-pane) or open file in default Windows app |
 
 ---
 
 ### 🚀 Download & Usage
 
-1. Download [**`restem_1.5.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.5.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
-2. Run `restem_1.5.0.exe` — no installation or runtime required.
+1. Download [**`restem_1.6.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.6.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
+2. Run `restem_1.6.0.exe` — no installation or runtime required.
 3. Click **📁 Folder...** (`Ctrl+O`), drag and drop a folder into the window, or open any folder via the Windows Explorer context menu.
-4. For headless script automation, use CLI flags: `restem_1.5.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
+4. For headless script automation, use CLI flags: `restem_1.6.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
 
 ---
 
