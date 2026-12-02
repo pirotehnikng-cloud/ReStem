@@ -90,6 +90,61 @@ pub fn list_available_drives() -> Vec<PathBuf> {
     }
 }
 
+pub fn disk_space_info(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                lpDirectoryName: *const u16,
+                lpFreeBytesAvailableToCaller: *mut u64,
+                lpTotalNumberOfBytes: *mut u64,
+                lpTotalNumberOfFreeBytes: *mut u64,
+            ) -> i32;
+        }
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut avail: u64 = 0;
+        let mut total: u64 = 0;
+        let mut free: u64 = 0;
+        let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+        if ok != 0 && total > 0 {
+            return Some((avail, total));
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+pub fn build_sync_items(
+    src_entries: &[FsEntry],
+    src_marks: &HashMap<PathBuf, CompareStatus>,
+    dst_dir: &Path,
+) -> Vec<TransferItem> {
+    let mut items = Vec::new();
+    for e in src_entries {
+        if e.is_dir {
+            continue;
+        }
+        if matches!(
+            src_marks.get(&e.path),
+            Some(CompareStatus::Unique) | Some(CompareStatus::Newer)
+        ) {
+            items.push(TransferItem {
+                src: e.path.clone(),
+                dst: dst_dir.join(&e.name),
+                is_dir: false,
+                size: e.size,
+            });
+        }
+    }
+    items
+}
+
 fn append_suffix_to_path(dst: &Path, is_dir: bool, n: usize) -> PathBuf {
     let parent = dst.parent().unwrap_or_else(|| Path::new(""));
     let name = dst
@@ -491,6 +546,7 @@ mod tests {
             photo_meta: None,
             video_info: None,
             audio_info: None,
+            doc_meta: None,
         }
     }
 
@@ -649,5 +705,10 @@ mod tests {
         assert_eq!(lm.get(&PathBuf::from("L/diff.txt")), Some(&CompareStatus::DiffSize));
         assert_eq!(lm.get(&PathBuf::from("L/only_l.txt")), Some(&CompareStatus::Unique));
         assert_eq!(rm.get(&PathBuf::from("R/only_r.txt")), Some(&CompareStatus::Unique));
+
+        let sync = build_sync_items(&l, &lm, Path::new("R"));
+        assert_eq!(sync.len(), 2);
+        assert!(sync.iter().any(|i| i.dst == Path::new("R").join("newer.txt")));
+        assert!(sync.iter().any(|i| i.dst == Path::new("R").join("only_l.txt")));
     }
 }

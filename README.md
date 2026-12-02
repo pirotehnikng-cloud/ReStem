@@ -13,7 +13,7 @@
 
 <br>
 
-[![Скачать ReStem v1.6.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.6.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.6.0.exe)
+[![Скачать ReStem v1.7.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.7.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.7.0.exe)
 
 <br>
 
@@ -27,16 +27,18 @@
 
 **ReStem** — это легковесная нативная десктопная утилита для пакетного переименования файлов и каталогов, написанная на языке **Rust** с использованием графического движка `eframe` (`egui`). Программа работает из единого портативного `.exe` файла, запускается за миллисекунды, не требует установки сторонних библиотек и плавно отображает десятки тысяч объектов благодаря виртуальной таблице.
 
-### ✨ Ключевые возможности (v1.6.0)
+### ✨ Ключевые возможности (v1.7.0)
 
-* **Опциональный двухпанельный режим (Total Commander):**
-  * Кнопка **«◫ 2 панели»** (`Ctrl+2`) включает две независимые файловые панели с выбором дисков (`C:`, `D:`, …), адресной строкой, сворачиваемыми боковыми панелями (`👁` / `🛠`) и нижней панелью клавиш (`F3 Просмотр`, `F5 Копировать`, `F6 Переместить`, `Shift+F6 Переим.`, `F7 Новая папка`, `F8 В корзину`, `Tab`).
-  * **Копирование/перенос с переименованием по правилам ReStem:** файлы с флешки или камеры можно копировать/переносить во вторую панель сразу с применением тегов EXIF / MediaInfo / аудио и раскладкой по подпапкам, с фоновым прогресс-баром, отменой и защитой от перезаписи.
-  * **Сравнение папок (`⇄ Сравнить`):** подсветка уникальных (`★`), более новых (`▲`), более старых (`▼`) и отличающихся по размеру (`≠`) файлов, а также быстрый обмен (`Ctrl+U`) и зеркалирование (`Ctrl+=`) панелей.
+* **Опциональный двухпанельный режим (Total Commander) + Вкладки и Сессия:**
+  * Кнопка **«◫ 2 панели»** (`Ctrl+2`) включает две независимые файловые панели с вкладками (`Ctrl+T` / `Ctrl+W`), историей переходов (`◀`/`▶`, `Alt+←`/`Alt+→`), избранными папками (`★` / `Ctrl+D`), выбором дисков (`C:`, `D:`, …), индикатором свободного места на диске (`💾`) и нижней панелью клавиш (`F3`–`F8`, `Alt+F5 ZIP`, `Alt+F7 Поиск`, `Alt+F9 Распак.`, `Tab`).
+  * Классическая клавиатурная навигация (`↑`/`↓`, `Space`/`Insert` — отметить и перейти ниже, `Enter` — открыть, `Backspace` — на уровень вверх), выделение по маске **«🎯 Маска»** (`Ctrl+M`), контекстное меню по **ПКМ** и автосохранение вкладок/закладок в `restem_session.json`.
+  * **Копирование/перенос с переименованием по правилам ReStem**, **Сравнение папок (`⇄ Сравнить`)** и синхронизация в 1 клик **«⚡ Синхр. →»** (перенос `★ Уникальных` и `▲ Более новых` файлов).
+  * **Встроенный ZIP (`Alt+F5` / `Alt+F9`)**, **Массовое изменение дат файлов («🕒 Даты» — из EXIF/MediaInfo или сдвиг часа)** и **Глубокий поиск файлов (`Alt+F7`) + «📋 На панель»**.
 
-* **Умные теги (Smart Tags), EXIF (JPEG/HEIC/WebP/PNG/RAW), MediaInfo и Аудио:**
+* **Умные теги (Smart Tags), EXIF (JPEG/HEIC/WebP/PNG/RAW), MediaInfo, Аудио и Документы:**
   * Динамическая подстановка переменных прямо в полях префикса, суффикса, вставки по позиции, замены и шаблона подпапок:
-    * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}` — даты файла, родительская папка, компактный размер (`15MB`) и ленивые контрольные суммы CRC32 / SHA-256.
+    * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}`, `{rand4}`, `{uuid8}` — даты файла, родительская папка, компактный размер (`15MB`), ленивые CRC32 / SHA-256 и стабильные ID файла.
+    * **Документы (`PDF`, `DOCX`, `TXT`, `MD`):** `{doc_title}`, `{doc_author}`, `{pages}`.
     * **Фото EXIF (`JPEG`, `HEIC`, `WebP`, `PNG`, `TIFF`, `DNG`, `CR2`, `NEF`, `ARW`):** `{exif_date}`, `{exif_time}` (`ЧЧ-ММ-СС`), `{camera}`, `{lens}`, `{iso}`, `{aperture}` (`f2.8`), `{shutter}` (`1-500s`), `{w}x{h}`, `{w}`, `{h}`.
     * **Видео-теги MediaInfo** (встроенный портативный парсер `MP4`, `M4V`, `MOV`, `3GP`, `MKV`, `WebM`, `AVI`, `FLV` + fallback через `MediaInfo CLI` / `ffprobe` для `TS`, `M2TS`, `WMV`, `MPG`, `VOB`, `OGV`): `{res}`, `{vcodec}`, `{acodec}`, `{ach}`, `{fps}`, `{duration}`, `{bitrate}`, `{hdr}`, `{media_date}`.
     * **Аудио-теги (`MP3` ID3v1/v2, `FLAC`, `OGG`, `Opus`, `M4A`, `WAV`):** `{artist}`, `{album}`, `{title}`, `{track}`, `{audio_year}`, `{genre}`, `{audio_bitrate}`, `{sample_rate}`.
@@ -103,23 +105,28 @@
 | Сочетание клавиш | Действие |
 |---|---|
 | `Ctrl + 2` | Включить/выключить двухпанельный режим (Total Commander) |
+| `Ctrl + T` / `Ctrl + W` | Новая вкладка / Закрыть текущую вкладку |
+| `Ctrl + D` / `Ctrl + M` | Добавить в избранное / Выделить или снять по маске (`*.jpg;*.png`) |
+| `Alt + ←` / `Alt + →` / `Backspace` | История Назад / Вперёд / На уровень вверх |
+| `↑` / `↓` / `Space` (`Insert`) / `Enter` | Курсор / Отметить и шаг вниз / Войти в папку или открыть |
 | `Tab` / `Ctrl + U` / `Ctrl + =` | Сменить активную панель / Поменять панели / Открыть папку во 2-й панели |
 | `F3` / `F5` / `F6` / `Shift+F6` / `F7` / `F8` | Просмотр / Копировать / Переместить / Переим. / Новая папка / В корзину |
+| `Alt + F5` / `Alt + F9` / `Alt + F7` | Упаковать в ZIP / Распаковать ZIP / Глубокий поиск файлов |
 | `Ctrl + O` | Открыть диалог выбора папки |
 | `Ctrl + R` / `F5` (в 1-панельном) | Обновить список файлов и папок |
 | `Ctrl + Enter` | Применить переименование |
 | `Ctrl + Z` | Многошаговый откат последнего переименования (Undo) |
 | `Delete` | Переместить отмеченные галочками объекты в Корзину Windows |
-| `Двойной клик мышью` | Войти в папку (в 2-панельном) или открыть файл в системе |
+| `Двойной клик` / `ПКМ` | Войти в папку или открыть файл / Контекстное меню |
 
 ---
 
 ### 🚀 Скачивание и запуск
 
-1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.6.0.exe`)**](../../releases/latest/download/restem_1.6.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
-2. Запустите `restem_1.6.0.exe` — установка не требуется.
+1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.7.0.exe`)**](../../releases/latest/download/restem_1.7.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
+2. Запустите `restem_1.7.0.exe` — установка не требуется.
 3. Нажмите **«📁 Папка...»** (`Ctrl+O`), перетащите каталог мышью в окно программы или откройте папку через контекстное меню Проводника Windows.
-4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.6.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
+4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.7.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
 
 ---
 
@@ -138,16 +145,18 @@
 
 **ReStem** is a lightweight, native desktop utility for batch renaming files and directories, built in **Rust** using the `eframe` (`egui`) immediate-mode GUI framework. It runs from a single portable `.exe` with zero external dependencies, launches instantaneously, and smoothly handles tens of thousands of items using virtual table rendering.
 
-### ✨ Key Features (v1.6.0)
+### ✨ Key Features (v1.7.0)
 
-* **Optional Dual-Pane Mode (Total Commander Style):**
-  * Toggle **◫ Dual Pane** (`Ctrl+2`) to split the center workspace into two independent file panes with drive buttons (`C:`, `D:`, …), editable path bar, collapsible sidebars (`👁` / `🛠`), and a bottom function-key bar (`F3 View`, `F5 Copy`, `F6 Move`, `Shift+F6 Rename`, `F7 New Folder`, `F8 Trash`, `Tab`).
-  * **Copy/Move with ReStem Rename Rules:** apply EXIF, Video MediaInfo, Audio tags, and subfolder organization directly while copying or moving files to the opposite pane, complete with a streaming progress bar, cancel button, and conflict policy (`Auto-suffix`, `Skip`, `Overwrite`).
-  * **Folder Comparison (`⇄ Compare`):** highlights unique (`★`), newer (`▲`), older (`▼`), and size-different (`≠`) files across panes, plus quick Swap (`Ctrl+U`) and Mirror (`Ctrl+=`).
+* **Optional Dual-Pane Mode (Total Commander Style) + Tabs & Persistent Session:**
+  * Toggle **◫ Dual Pane** (`Ctrl+2`) for independent Left/Right panes with tabs (`Ctrl+T` / `Ctrl+W`), Back/Forward history (`Alt+Left` / `Alt+Right`), bookmarks (`★` / `Ctrl+D`), drive buttons (`C:`, `D:`, …), free disk space (`💾`), and a bottom function bar (`F3`–`F8`, `Alt+F5 ZIP`, `Alt+F7 Search`, `Alt+F9 Unpack`, `Tab`).
+  * TC keyboard navigation (`Up`/`Down`, `Space`/`Insert` toggle & step, `Enter` open, `Backspace` up), **🎯 Mask Select** (`Ctrl+M`), right-click context menu, and automatic session persistence (`restem_session.json`).
+  * **Copy/Move with ReStem Rename Rules**, **Folder Comparison (`⇄ Compare`)**, and 1-click **⚡ Sync →** for unique/newer files.
+  * **Built-in ZIP (`Alt+F5` / `Alt+F9`)**, **Bulk File Timestamp Editor («🕒 Dates»)**, and **Async File Search (`Alt+F7`) + Feed to Pane**.
 
-* **Smart Tags, Extended EXIF (JPEG/HEIC/WebP/PNG/RAW), Video MediaInfo & Audio Tags:**
+* **Smart Tags, Extended EXIF, Video MediaInfo, Audio Tags & Documents:**
   * Dynamically insert metadata variables into Prefix, Suffix, Index Insertion, Replacement, and Subfolder Organize templates:
-    * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}` — file timestamps, parent directory, compact size (`15MB`), and lazy CRC32 / SHA-256 checksums.
+    * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}`, `{rand4}`, `{uuid8}` — file timestamps, parent directory, compact size (`15MB`), lazy CRC32 / SHA-256 checksums, and deterministic short IDs.
+    * **Documents (`PDF`, `DOCX`, `TXT`, `MD`):** `{doc_title}`, `{doc_author}`, `{pages}`.
     * **Photo EXIF (`JPEG`, `HEIC`, `WebP`, `PNG`, `TIFF`, `DNG`, `CR2`, `NEF`, `ARW`):** `{exif_date}`, `{exif_time}`, `{camera}`, `{lens}`, `{iso}`, `{aperture}`, `{shutter}`, `{w}x{h}`, `{w}`, `{h}`.
     * **Video MediaInfo Tags** (built-in portable parser for `MP4`, `M4V`, `MOV`, `3GP`, `MKV`, `WebM`, `AVI`, `FLV` + `MediaInfo CLI` / `ffprobe` fallback for `TS`, `M2TS`, `WMV`, `MPG`, `VOB`, `OGV`): `{res}`, `{vcodec}`, `{acodec}`, `{ach}`, `{fps}`, `{duration}`, `{bitrate}`, `{hdr}`, `{media_date}`.
     * **Audio Tags (`MP3` ID3v1/v2, `FLAC`, `OGG`, `Opus`, `M4A`, `WAV`):** `{artist}`, `{album}`, `{title}`, `{track}`, `{audio_year}`, `{genre}`, `{audio_bitrate}`, `{sample_rate}`.
@@ -209,23 +218,28 @@
 | Shortcut | Action |
 |---|---|
 | `Ctrl + 2` | Toggle Dual-Pane mode (Total Commander style) |
+| `Ctrl + T` / `Ctrl + W` | New tab / Close active tab |
+| `Ctrl + D` / `Ctrl + M` | Toggle bookmark / Select or deselect by wildcard mask |
+| `Alt + ←` / `Alt + →` / `Backspace` | History Back / Forward / Go up one level |
+| `↑` / `↓` / `Space` (`Insert`) / `Enter` | Move cursor / Toggle & advance / Open folder or file |
 | `Tab` / `Ctrl + U` / `Ctrl + =` | Switch active pane / Swap panes / Mirror active folder |
 | `F3` / `F5` / `F6` / `Shift+F6` / `F7` / `F8` | View / Copy / Move / Inline Rename / New Folder / Trash |
+| `Alt + F5` / `Alt + F9` / `Alt + F7` | Pack to ZIP / Unpack ZIP / Deep File Search |
 | `Ctrl + O` | Open folder selection dialog |
 | `Ctrl + R` / `F5` (single-pane) | Refresh active directory |
 | `Ctrl + Enter` | Apply rename changes |
 | `Ctrl + Z` | Multi-step Undo (up to 20 batch operations) |
 | `Delete` | Move checked items to Windows Recycle Bin |
-| `Double-Click` | Enter folder (dual-pane) or open file in default Windows app |
+| `Double-Click` / `Right-Click` | Enter folder or open file / Context menu |
 
 ---
 
 ### 🚀 Download & Usage
 
-1. Download [**`restem_1.6.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.6.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
-2. Run `restem_1.6.0.exe` — no installation or runtime required.
+1. Download [**`restem_1.7.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.7.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
+2. Run `restem_1.7.0.exe` — no installation or runtime required.
 3. Click **📁 Folder...** (`Ctrl+O`), drag and drop a folder into the window, or open any folder via the Windows Explorer context menu.
-4. For headless script automation, use CLI flags: `restem_1.6.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
+4. For headless script automation, use CLI flags: `restem_1.7.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
 
 ---
 

@@ -1,4 +1,5 @@
 use crate::audio_info;
+use crate::doc_info;
 use crate::media_info;
 use crate::photo_meta;
 use crate::rename_engine::{natural_cmp, FsEntry};
@@ -74,6 +75,120 @@ fn collect_subfolders(root_dir: &Path, hide_system_hidden: bool) -> Vec<PathBuf>
     subs
 }
 
+pub fn build_fs_entry(
+    root: &Path,
+    path: &Path,
+    depth: usize,
+    meta_opt: Option<&fs::Metadata>,
+    use_external_mediainfo: bool,
+) -> Option<FsEntry> {
+    let owned_meta = if meta_opt.is_none() {
+        fs::metadata(path).ok()
+    } else {
+        None
+    };
+    let meta = meta_opt.or(owned_meta.as_ref());
+    let is_dir = meta.map(|m| m.is_dir()).unwrap_or_else(|| path.is_dir());
+    let size = meta.map(|m| m.len()).unwrap_or(0);
+    let modified_ts = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let is_hidden = is_entry_hidden(path, meta);
+    let parent_dir = path.parent().unwrap_or(root).to_path_buf();
+    let parent_name = parent_dir
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+
+    let rel_parent = parent_dir
+        .strip_prefix(root)
+        .ok()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let rel_display = if rel_parent.is_empty() {
+        ".".to_string()
+    } else {
+        rel_parent
+    };
+
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+
+    let ext_lower = if is_dir {
+        String::new()
+    } else {
+        path.extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase()
+    };
+
+    let is_image = !is_dir && photo_meta::is_photo_meta_ext(&ext_lower);
+    let is_video = !is_dir && media_info::is_video_ext(&ext_lower);
+    let is_audio = !is_dir && audio_info::is_audio_ext(&ext_lower);
+    let is_doc = !is_dir && doc_info::is_doc_ext(&ext_lower);
+
+    let (photo_meta, video_info, audio_info, doc_meta) = if is_image {
+        (
+            Some(photo_meta::extract_photo_meta(path, &ext_lower)),
+            None,
+            None,
+            None,
+        )
+    } else if is_video {
+        (
+            None,
+            media_info::extract_video_info(path, size, use_external_mediainfo),
+            None,
+            None,
+        )
+    } else if is_audio {
+        (
+            None,
+            None,
+            audio_info::extract_audio_info(path, size),
+            None,
+        )
+    } else if is_doc {
+        (
+            None,
+            None,
+            None,
+            doc_info::extract_doc_meta(path, &ext_lower),
+        )
+    } else {
+        (None, None, None, None)
+    };
+
+    Some(FsEntry {
+        path: path.to_path_buf(),
+        parent_dir,
+        parent_name,
+        rel_parent: rel_display,
+        name,
+        ext_lower,
+        is_dir,
+        is_image,
+        is_video,
+        is_audio,
+        is_hidden,
+        depth,
+        size,
+        modified_ts,
+        photo_meta,
+        video_info,
+        audio_info,
+        doc_meta,
+    })
+}
+
 fn collect_recursive(
     root: &Path,
     current: &Path,
@@ -98,111 +213,34 @@ fn collect_recursive(
 
         let path = entry.path();
         let meta = entry.metadata().ok();
-        let is_dir = meta
-            .as_ref()
-            .map(|m| m.is_dir())
-            .unwrap_or_else(|| path.is_dir());
-        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-        let modified_ts = meta
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
         let is_hidden = is_entry_hidden(&path, meta.as_ref());
         if hide_system_hidden && is_hidden {
             continue;
         }
 
-        let parent_dir = path.parent().unwrap_or(root).to_path_buf();
-        let parent_name = parent_dir
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
+        if let Some(fs_entry) =
+            build_fs_entry(root, &path, depth, meta.as_ref(), use_external_mediainfo)
+        {
+            let is_dir = fs_entry.is_dir;
+            let cur_name_ref = fs_entry.name.clone();
+            out.push(fs_entry);
+            on_progress(out.len(), &cur_name_ref);
 
-        let rel_parent = parent_dir
-            .strip_prefix(root)
-            .ok()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        let rel_display = if rel_parent.is_empty() {
-            ".".to_string()
-        } else {
-            rel_parent
-        };
-
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-
-        let ext_lower = if is_dir {
-            String::new()
-        } else {
-            path.extension()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase()
-        };
-
-        let is_image = !is_dir && photo_meta::is_photo_meta_ext(&ext_lower);
-        let is_video = !is_dir && media_info::is_video_ext(&ext_lower);
-        let is_audio = !is_dir && audio_info::is_audio_ext(&ext_lower);
-
-        let (photo_meta, video_info, audio_info) = if is_image {
-            (Some(photo_meta::extract_photo_meta(&path, &ext_lower)), None, None)
-        } else if is_video {
-            (
-                None,
-                media_info::extract_video_info(&path, size, use_external_mediainfo),
-                None,
-            )
-        } else if is_audio {
-            (None, None, audio_info::extract_audio_info(&path, size))
-        } else {
-            (None, None, None)
-        };
-
-        let cur_name_ref = name.clone();
-        out.push(FsEntry {
-            path: path.clone(),
-            parent_dir,
-            parent_name,
-            rel_parent: rel_display,
-            name,
-            ext_lower,
-            is_dir,
-            is_image,
-            is_video,
-            is_audio,
-            is_hidden,
-            depth,
-            size,
-            modified_ts,
-            photo_meta,
-            video_info,
-            audio_info,
-        });
-
-        on_progress(out.len(), &cur_name_ref);
-
-        if is_dir && recursive {
-            let cancelled = collect_recursive(
-                root,
-                &path,
-                depth + 1,
-                recursive,
-                hide_system_hidden,
-                use_external_mediainfo,
-                cancel,
-                out,
-                on_progress,
-            );
-            if cancelled {
-                return true;
+            if is_dir && recursive {
+                let cancelled = collect_recursive(
+                    root,
+                    &path,
+                    depth + 1,
+                    recursive,
+                    hide_system_hidden,
+                    use_external_mediainfo,
+                    cancel,
+                    out,
+                    on_progress,
+                );
+                if cancelled {
+                    return true;
+                }
             }
         }
     }

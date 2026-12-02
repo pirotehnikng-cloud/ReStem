@@ -1,4 +1,5 @@
 use crate::audio_info::AudioMediaInfo;
+use crate::doc_info::{stable_id_hex, DocMeta};
 use crate::hash_utils;
 use crate::media_info::VideoMediaInfo;
 use crate::photo_meta::PhotoMeta;
@@ -318,6 +319,7 @@ pub struct FsEntry {
     pub photo_meta: Option<PhotoMeta>,
     pub video_info: Option<VideoMediaInfo>,
     pub audio_info: Option<AudioMediaInfo>,
+    pub doc_meta: Option<DocMeta>,
 }
 
 #[derive(Clone)]
@@ -804,6 +806,23 @@ pub fn expand_smart_tags(template: &str, entry: &FsEntry, hash_cache: &mut HashC
         aud_dur_s
     };
 
+    let (doc_title_s, doc_author_s, doc_pages_s) = if let Some(dm) = entry.doc_meta.as_ref() {
+        (
+            dm.title.clone().unwrap_or_default(),
+            dm.author.clone().unwrap_or_default(),
+            dm.pages.map(|p| p.to_string()).unwrap_or_default(),
+        )
+    } else {
+        (String::new(), String::new(), String::new())
+    };
+
+    let (rand4_s, uuid8_s) = if template.contains("{rand4}") || template.contains("{uuid8}") {
+        let hex = stable_id_hex(&entry.path, entry.size, entry.modified_ts);
+        (hex[..4].to_string(), hex[..8].to_string())
+    } else {
+        (String::new(), String::new())
+    };
+
     template
         .replace("{date}", &date_s)
         .replace("{year}", &year_s)
@@ -813,6 +832,11 @@ pub fn expand_smart_tags(template: &str, entry: &FsEntry, hash_cache: &mut HashC
         .replace("{size}", &size_s)
         .replace("{crc32}", &crc32_s)
         .replace("{sha256_8}", &sha256_8_s)
+        .replace("{rand4}", &rand4_s)
+        .replace("{uuid8}", &uuid8_s)
+        .replace("{doc_title}", &doc_title_s)
+        .replace("{doc_author}", &doc_author_s)
+        .replace("{pages}", &doc_pages_s)
         .replace("{exif_date}", &exif_d)
         .replace("{exif_time}", &exif_t)
         .replace("{camera}", &cam_s)
@@ -1783,6 +1807,7 @@ mod tests {
             photo_meta: None,
             video_info: None,
             audio_info: None,
+            doc_meta: None,
         }
     }
 
@@ -2001,5 +2026,20 @@ mod tests {
         assert_eq!(back.organize_template, "{year}/{month}");
         assert_eq!(back.extra_replaces.len(), 1);
         assert!(back.sync_sidecars);
+    }
+
+    #[test]
+    fn test_doc_and_id_smart_tags() {
+        let mut e = sample_entry("report.pdf", "pdf");
+        e.doc_meta = Some(DocMeta {
+            title: Some("Annual".to_string()),
+            author: Some("Alice".to_string()),
+            pages: Some(18),
+        });
+        let mut cache = HashCache::new();
+        let res = expand_smart_tags("{doc_title}_{doc_author}_{pages}p_{rand4}_{uuid8}", &e, &mut cache);
+        assert!(res.starts_with("Annual_Alice_18p_"));
+        let id = stable_id_hex(&e.path, e.size, e.modified_ts);
+        assert!(res.ends_with(&format!("{}_{}", &id[..4], &id[..8])));
     }
 }

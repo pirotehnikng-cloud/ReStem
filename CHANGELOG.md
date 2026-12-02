@@ -1,5 +1,48 @@
 # История изменений / Changelog — ReStem
 
+## [v1.7.0] — 2026-12-02
+### 🇷🇺 Что нового
+* **Вкладки панелей (`Ctrl+T` / `Ctrl+W`), История навигации и Закладки (`Ctrl+D`):**
+  * Многовкладочный интерфейс в обеих панелях (`+` / `×`), кнопки истории переходов `◀` / `▶` (`Alt+←` / `Alt+→`), возврат на уровень вверх по `Backspace` и кнопка избранных папок `★`.
+  * **Автосохранение сессии (`restem_session.json`):** запоминание открытых вкладок, активной панели и избранных папок между запусками программы.
+* **Клавиатурная навигация TC, выделение по маске и контекстное меню ПКМ:**
+  * Навигация по таблице клавишами `↑` / `↓`, отметка файла и переход ниже по `Space` / `Insert`, вход в папку или запуск файла по `Enter`.
+  * Окно **«🎯 Маска» (`Ctrl+M`)** для быстрого выделения/снятия файлов по маскам (`*.jpg;*.png`, `*.mp4;*.mkv` и т.д.).
+  * Контекстное меню по **ПКМ**: *Копировать имя*, *Копировать путь*, *Показать в Проводнике*, *Переименовать (`Shift+F6`)*, *Распаковать ZIP*, *В корзину*.
+* **Синхронизация папок в 1 клик, размер выделения и место на диске:**
+  * В режиме `⇄ Сравнить` появилась кнопка **«⚡ Синхр. →»**, копирующая уникальные и более новые файлы (`★` / `▲`) в противоположную панель.
+  * Статус-бар отображает суммарный размер отмеченных файлов, а шапка панели — свободное место на диске (`💾`).
+* **Встроенная работа с ZIP-архивами (`Alt+F5` / `Alt+F9`):**
+  * Асинхронная упаковка отмеченных файлов/папок в `.zip` и распаковка `.zip` в противоположную панель с прогресс-баром, отменой и предпросмотром содержимого `.zip` в боковой панели.
+* **Массовое изменение дат файлов («🕒 Даты»):**
+  * Установка даты изменения файла (`mtime`) из EXIF/MediaInfo, сдвиг времени на заданное число часов/минут (исправление часового пояса камеры) или задание фиксированной даты и времени.
+* **Глубокий поиск файлов (`Alt+F7`) + «📋 На панель»:**
+  * Фоновый поиск во вложенных папках по маске/Regex, текстовому содержимому и диапазону размера (КБ) с выводом найденных файлов на панель для пакетного переименования или копирования.
+* **Новые теги документов и уникальных ID:**
+  * Извлечение заголовка, автора и числа страниц из `.pdf`, `.docx`, `.txt`, `.md`: `{doc_title}`, `{doc_author}`, `{pages}`, а также детерминированные короткие ID `{rand4}` и `{uuid8}`.
+
+### 🇬🇧 What's New
+* **Folder Tabs (`Ctrl+T` / `Ctrl+W`), Navigation History & Bookmarks (`Ctrl+D`):**
+  * Multi-tab browsing in both panes (`+` / `×`), `◀` / `▶` history navigation (`Alt+Left` / `Alt+Right`), `Backspace` up-level shortcut, and quick `★` bookmarks menu.
+  * **Persistent Session (`restem_session.json`):** restores open tabs, active pane, and bookmarks automatically on startup.
+* **Total Commander Keyboard Nav, Mask Select (`Ctrl+M`) & Right-Click Context Menu:**
+  * Navigate rows with `Up` / `Down`, toggle + advance with `Space` / `Insert`, and open folders/files with `Enter`.
+  * **🎯 Mask Select (`Ctrl+M`):** bulk select/deselect by wildcard patterns (e.g. `*.jpg;*.png`).
+  * **Right-Click Context Menu:** Copy name, Copy full path, Reveal in Explorer, Inline Rename (`Shift+F6`), Unpack ZIP, and Move to Trash.
+* **1-Click Folder Sync, Selected Size & Free Disk Space:**
+  * Added **⚡ Sync →** when **⇄ Compare** is active to copy unique/newer (`★` / `▲`) files to the opposite pane.
+  * Status bar displays total selected file size, and pane headers show live free disk space (`💾`).
+* **Built-In ZIP Pack & Unpack (`Alt+F5` / `Alt+F9`):**
+  * Background ZIP creation and Zip-Slip-safe extraction with progress bar, cancel button, and `.zip` content listing in Item Preview.
+* **Bulk File Timestamp Editor («🕒 Dates»):**
+  * Sync file `mtime` from EXIF / Video recorded date, shift timestamps by ±hours/minutes, or apply a fixed date & time.
+* **Async File Search (`Alt+F7`) + Feed to Pane:**
+  * Search subdirectories by wildcard/Regex, text content, and KB size range, then feed results directly into the active pane for bulk renaming or transfer.
+* **Document & ID Smart Tags:**
+  * Added `{doc_title}`, `{doc_author}`, `{pages}` (for `.pdf`, `.docx`, `.txt`, `.md`), plus `{rand4}` and `{uuid8}`.
+
+---
+
 ## [v1.6.0] — 2026-12-01
 ### 🇷🇺 Что нового
 * **Двухпанельный режим (Total Commander Mode):**
