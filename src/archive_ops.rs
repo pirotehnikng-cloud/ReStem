@@ -58,7 +58,7 @@ fn add_path_to_zip(
             format!("{}/", zip_entry_name)
         };
         writer
-            .add_directory(&dir_name, options)
+            .add_directory(dir_name.as_str(), options)
             .map_err(|e| format!("{}: {}", src_path.display(), e))?;
         let entries = fs::read_dir(src_path).map_err(|e| format!("{}: {}", src_path.display(), e))?;
         for entry in entries.flatten() {
@@ -82,7 +82,7 @@ fn add_path_to_zip(
         }
     } else {
         writer
-            .start_file(&zip_entry_name, options)
+            .start_file(zip_entry_name.as_str(), options)
             .map_err(|e| format!("{}: {}", src_path.display(), e))?;
         let mut infile =
             File::open(src_path).map_err(|e| format!("{}: {}", src_path.display(), e))?;
@@ -195,7 +195,7 @@ pub fn unpack_zip_sync(
         let Some(rel_path) = entry.enclosed_name() else {
             continue;
         };
-        let out_path = dst_dir.join(rel_path);
+        let out_path = dst_dir.join(&rel_path);
         let name = rel_path.display().to_string();
         on_progress(i + 1, total, &name);
 
