@@ -137,13 +137,13 @@ mod tests {
     use crate::decompose_timestamp;
     use crate::photo_meta::PhotoMeta;
     use std::fs;
-    use std::path::PathBuf;
 
     #[test]
     fn test_parse_ymd_hms_roundtrip() {
         let ts = parse_ymd_hms_to_unix("2026-11-23", Some("14:25:36")).unwrap();
-        let (y, m, d, hh, mm, ss) = decompose_timestamp(ts);
-        assert_eq!((y, m, d, hh, mm, ss), (2026, 11, 23, 14, 25, 36));
+        let (y, m, d, hh, mm) = decompose_timestamp(ts);
+        assert_eq!((y, m, d, hh, mm), (2026, 11, 23, 14, 25));
+        assert_eq!(ts % 60, 36);
     }
 
     #[test]
@@ -198,7 +198,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        assert_eq!(decompose_timestamp(mtime), (2025, 5, 1, 8, 30, 0));
+        assert_eq!(decompose_timestamp(mtime), (2025, 5, 1, 8, 30));
+        assert_eq!(mtime % 60, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }
