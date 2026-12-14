@@ -1,0 +1,34 @@
+name: Cleanup Old Releases
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - ".github/workflows/cleanup-releases.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Delete all releases except current Cargo.toml version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f 2)
+          KEEP_TAG="v${VERSION}"
+          echo "Keeping release: ${KEEP_TAG}"
+
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while IFS= read -r TAG; do
+            if [ -n "$TAG" ] && [ "$TAG" != "$KEEP_TAG" ]; then
+              echo "Deleting old release & tag: $TAG"
+              gh release delete "$TAG" --cleanup-tag --yes
+            fi
+          done
