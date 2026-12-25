@@ -41,6 +41,7 @@ use std::env;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -4770,10 +4771,10 @@ impl eframe::App for ReStemApp {
                     .filter(|r| r.included && !r.is_dir && r.old_name.to_lowercase().ends_with(".mp3"))
                     .map(|r| r.old_path.clone())
                     .collect();
-                let non_empty = |s: &str| {
+                fn non_empty(s: &str) -> Option<&str> {
                     let t = s.trim();
                     if t.is_empty() { None } else { Some(t) }
-                };
+                }
                 let mut ok_cnt = 0usize;
                 let mut err_first: Option<String> = None;
                 for p in mp3_targets {
