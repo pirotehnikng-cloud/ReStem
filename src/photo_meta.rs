@@ -13,6 +13,8 @@ pub struct PhotoMeta {
     pub iso: Option<u32>,
     pub aperture: Option<f64>,
     pub shutter: Option<(u32, u32)>,
+    pub gps_lat: Option<f64>,
+    pub gps_lon: Option<f64>,
 }
 
 impl PhotoMeta {
@@ -79,6 +81,39 @@ impl PhotoMeta {
             || self.iso.is_some()
             || self.aperture.is_some()
             || self.shutter.is_some()
+            || self.gps_lat.is_some()
+    }
+
+    pub fn lat_tag(&self) -> Option<String> {
+        self.gps_lat
+            .filter(|v| v.is_finite())
+            .map(|v| format!("{:.4}", v))
+    }
+
+    pub fn lon_tag(&self) -> Option<String> {
+        self.gps_lon
+            .filter(|v| v.is_finite())
+            .map(|v| format!("{:.4}", v))
+    }
+
+    pub fn gps_tag(&self) -> Option<String> {
+        match (self.lat_tag(), self.lon_tag()) {
+            (Some(la), Some(lo)) => Some(format!("{}_{}", la, lo)),
+            _ => None,
+        }
+    }
+
+    pub fn city_country(&self) -> Option<(&'static str, &'static str)> {
+        let (lat, lon) = (self.gps_lat?, self.gps_lon?);
+        crate::geo_cities::lookup_nearest_city(lat, lon)
+    }
+
+    pub fn city_tag(&self) -> Option<String> {
+        self.city_country().map(|(c, _)| c.to_string())
+    }
+
+    pub fn country_tag(&self) -> Option<String> {
+        self.city_country().map(|(_, cc)| cc.to_string())
     }
 }
 
@@ -208,6 +243,7 @@ pub fn parse_tiff_exif_full(tiff: &[u8]) -> PhotoMeta {
     };
 
     let mut exif_sub_ifd: Option<usize> = None;
+    let mut gps_ifd: Option<usize> = None;
 
     if let Some(entries) = r16(ifd0_off) {
         for i in 0..(entries as usize).min(256) {
@@ -223,6 +259,8 @@ pub fn parse_tiff_exif_full(tiff: &[u8]) -> PhotoMeta {
 
             if tag == 0x8769 {
                 exif_sub_ifd = Some(val_raw as usize);
+            } else if tag == 0x8825 {
+                gps_ifd = Some(val_raw as usize);
             } else if tag == 0x0100 && meta.width.is_none() {
                 let w = if dtype == 3 {
                     r16(entry_off + 8).map(|v| v as u32)
@@ -346,6 +384,78 @@ pub fn parse_tiff_exif_full(tiff: &[u8]) -> PhotoMeta {
         }
     }
 
+    if let Some(gps_off) = gps_ifd {
+        if let Some(entries) = r16(gps_off) {
+            let mut lat_ref: Option<char> = None;
+            let mut lon_ref: Option<char> = None;
+            let mut lat_val: Option<f64> = None;
+            let mut lon_val: Option<f64> = None;
+
+            let read_dms = |off: usize| -> Option<f64> {
+                let (d_n, d_d) = read_rational(off)?;
+                let (m_n, m_d) = read_rational(off + 8)?;
+                let (s_n, s_d) = read_rational(off + 16)?;
+                let deg = d_n as f64 / d_d as f64;
+                let min = m_n as f64 / m_d as f64;
+                let sec = s_n as f64 / s_d as f64;
+                let dec = deg + min / 60.0 + sec / 3600.0;
+                if dec.is_finite() { Some(dec) } else { None }
+            };
+
+            for i in 0..(entries as usize).min(64) {
+                let entry_off = gps_off + 2 + i * 12;
+                let (Some(tag), Some(dtype), Some(count), Some(val_raw)) = (
+                    r16(entry_off),
+                    r16(entry_off + 2),
+                    r32(entry_off + 4),
+                    r32(entry_off + 8),
+                ) else {
+                    break;
+                };
+                match tag {
+                    0x0001 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lat_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0002 if dtype == 5 && count >= 3 => {
+                        lat_val = read_dms(val_raw as usize);
+                    }
+                    0x0003 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lon_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0004 if dtype == 5 && count >= 3 => {
+                        lon_val = read_dms(val_raw as usize);
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(mut lat) = lat_val {
+                if lat_ref == Some('S') {
+                    lat = -lat.abs();
+                }
+                if (-90.0..=90.0).contains(&lat) {
+                    meta.gps_lat = Some(lat);
+                }
+            }
+            if let Some(mut lon) = lon_val {
+                if lon_ref == Some('W') {
+                    lon = -lon.abs();
+                }
+                if (-180.0..=180.0).contains(&lon) {
+                    meta.gps_lon = Some(lon);
+                }
+            }
+        }
+    }
+
     meta
 }
 
@@ -364,6 +474,78 @@ pub fn extract_photo_meta(path: &Path, ext_lower: &str) -> PhotoMeta {
             if w > 0 && h > 0 {
                 meta.width = Some(w);
                 meta.height = Some(h);
+            }
+        }
+    }
+
+    if let Some(gps_off) = gps_ifd {
+        if let Some(entries) = r16(gps_off) {
+            let mut lat_ref: Option<char> = None;
+            let mut lon_ref: Option<char> = None;
+            let mut lat_val: Option<f64> = None;
+            let mut lon_val: Option<f64> = None;
+
+            let read_dms = |off: usize| -> Option<f64> {
+                let (d_n, d_d) = read_rational(off)?;
+                let (m_n, m_d) = read_rational(off + 8)?;
+                let (s_n, s_d) = read_rational(off + 16)?;
+                let deg = d_n as f64 / d_d as f64;
+                let min = m_n as f64 / m_d as f64;
+                let sec = s_n as f64 / s_d as f64;
+                let dec = deg + min / 60.0 + sec / 3600.0;
+                if dec.is_finite() { Some(dec) } else { None }
+            };
+
+            for i in 0..(entries as usize).min(64) {
+                let entry_off = gps_off + 2 + i * 12;
+                let (Some(tag), Some(dtype), Some(count), Some(val_raw)) = (
+                    r16(entry_off),
+                    r16(entry_off + 2),
+                    r32(entry_off + 4),
+                    r32(entry_off + 8),
+                ) else {
+                    break;
+                };
+                match tag {
+                    0x0001 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lat_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0002 if dtype == 5 && count >= 3 => {
+                        lat_val = read_dms(val_raw as usize);
+                    }
+                    0x0003 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lon_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0004 if dtype == 5 && count >= 3 => {
+                        lon_val = read_dms(val_raw as usize);
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(mut lat) = lat_val {
+                if lat_ref == Some('S') {
+                    lat = -lat.abs();
+                }
+                if (-90.0..=90.0).contains(&lat) {
+                    meta.gps_lat = Some(lat);
+                }
+            }
+            if let Some(mut lon) = lon_val {
+                if lon_ref == Some('W') {
+                    lon = -lon.abs();
+                }
+                if (-180.0..=180.0).contains(&lon) {
+                    meta.gps_lon = Some(lon);
+                }
             }
         }
     }
@@ -471,6 +653,78 @@ pub fn parse_png_exif_reader<R: Read + Seek>(reader: &mut R) -> PhotoMeta {
             break;
         }
     }
+    if let Some(gps_off) = gps_ifd {
+        if let Some(entries) = r16(gps_off) {
+            let mut lat_ref: Option<char> = None;
+            let mut lon_ref: Option<char> = None;
+            let mut lat_val: Option<f64> = None;
+            let mut lon_val: Option<f64> = None;
+
+            let read_dms = |off: usize| -> Option<f64> {
+                let (d_n, d_d) = read_rational(off)?;
+                let (m_n, m_d) = read_rational(off + 8)?;
+                let (s_n, s_d) = read_rational(off + 16)?;
+                let deg = d_n as f64 / d_d as f64;
+                let min = m_n as f64 / m_d as f64;
+                let sec = s_n as f64 / s_d as f64;
+                let dec = deg + min / 60.0 + sec / 3600.0;
+                if dec.is_finite() { Some(dec) } else { None }
+            };
+
+            for i in 0..(entries as usize).min(64) {
+                let entry_off = gps_off + 2 + i * 12;
+                let (Some(tag), Some(dtype), Some(count), Some(val_raw)) = (
+                    r16(entry_off),
+                    r16(entry_off + 2),
+                    r32(entry_off + 4),
+                    r32(entry_off + 8),
+                ) else {
+                    break;
+                };
+                match tag {
+                    0x0001 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lat_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0002 if dtype == 5 && count >= 3 => {
+                        lat_val = read_dms(val_raw as usize);
+                    }
+                    0x0003 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lon_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0004 if dtype == 5 && count >= 3 => {
+                        lon_val = read_dms(val_raw as usize);
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(mut lat) = lat_val {
+                if lat_ref == Some('S') {
+                    lat = -lat.abs();
+                }
+                if (-90.0..=90.0).contains(&lat) {
+                    meta.gps_lat = Some(lat);
+                }
+            }
+            if let Some(mut lon) = lon_val {
+                if lon_ref == Some('W') {
+                    lon = -lon.abs();
+                }
+                if (-180.0..=180.0).contains(&lon) {
+                    meta.gps_lon = Some(lon);
+                }
+            }
+        }
+    }
+
     meta
 }
 
@@ -511,6 +765,78 @@ pub fn parse_webp_exif_reader<R: Read + Seek>(reader: &mut R) -> PhotoMeta {
             break;
         }
     }
+    if let Some(gps_off) = gps_ifd {
+        if let Some(entries) = r16(gps_off) {
+            let mut lat_ref: Option<char> = None;
+            let mut lon_ref: Option<char> = None;
+            let mut lat_val: Option<f64> = None;
+            let mut lon_val: Option<f64> = None;
+
+            let read_dms = |off: usize| -> Option<f64> {
+                let (d_n, d_d) = read_rational(off)?;
+                let (m_n, m_d) = read_rational(off + 8)?;
+                let (s_n, s_d) = read_rational(off + 16)?;
+                let deg = d_n as f64 / d_d as f64;
+                let min = m_n as f64 / m_d as f64;
+                let sec = s_n as f64 / s_d as f64;
+                let dec = deg + min / 60.0 + sec / 3600.0;
+                if dec.is_finite() { Some(dec) } else { None }
+            };
+
+            for i in 0..(entries as usize).min(64) {
+                let entry_off = gps_off + 2 + i * 12;
+                let (Some(tag), Some(dtype), Some(count), Some(val_raw)) = (
+                    r16(entry_off),
+                    r16(entry_off + 2),
+                    r32(entry_off + 4),
+                    r32(entry_off + 8),
+                ) else {
+                    break;
+                };
+                match tag {
+                    0x0001 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lat_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0002 if dtype == 5 && count >= 3 => {
+                        lat_val = read_dms(val_raw as usize);
+                    }
+                    0x0003 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lon_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0004 if dtype == 5 && count >= 3 => {
+                        lon_val = read_dms(val_raw as usize);
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(mut lat) = lat_val {
+                if lat_ref == Some('S') {
+                    lat = -lat.abs();
+                }
+                if (-90.0..=90.0).contains(&lat) {
+                    meta.gps_lat = Some(lat);
+                }
+            }
+            if let Some(mut lon) = lon_val {
+                if lon_ref == Some('W') {
+                    lon = -lon.abs();
+                }
+                if (-180.0..=180.0).contains(&lon) {
+                    meta.gps_lon = Some(lon);
+                }
+            }
+        }
+    }
+
     meta
 }
 
@@ -751,6 +1077,78 @@ fn parse_heic_exif(path: &Path) -> PhotoMeta {
         }
     }
 
+    if let Some(gps_off) = gps_ifd {
+        if let Some(entries) = r16(gps_off) {
+            let mut lat_ref: Option<char> = None;
+            let mut lon_ref: Option<char> = None;
+            let mut lat_val: Option<f64> = None;
+            let mut lon_val: Option<f64> = None;
+
+            let read_dms = |off: usize| -> Option<f64> {
+                let (d_n, d_d) = read_rational(off)?;
+                let (m_n, m_d) = read_rational(off + 8)?;
+                let (s_n, s_d) = read_rational(off + 16)?;
+                let deg = d_n as f64 / d_d as f64;
+                let min = m_n as f64 / m_d as f64;
+                let sec = s_n as f64 / s_d as f64;
+                let dec = deg + min / 60.0 + sec / 3600.0;
+                if dec.is_finite() { Some(dec) } else { None }
+            };
+
+            for i in 0..(entries as usize).min(64) {
+                let entry_off = gps_off + 2 + i * 12;
+                let (Some(tag), Some(dtype), Some(count), Some(val_raw)) = (
+                    r16(entry_off),
+                    r16(entry_off + 2),
+                    r32(entry_off + 4),
+                    r32(entry_off + 8),
+                ) else {
+                    break;
+                };
+                match tag {
+                    0x0001 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lat_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0002 if dtype == 5 && count >= 3 => {
+                        lat_val = read_dms(val_raw as usize);
+                    }
+                    0x0003 if dtype == 2 && count >= 1 => {
+                        let c = count as usize;
+                        let str_off = if c <= 4 { entry_off + 8 } else { val_raw as usize };
+                        if let Some(s) = read_ascii(str_off, c) {
+                            lon_ref = s.chars().next().map(|ch| ch.to_ascii_uppercase());
+                        }
+                    }
+                    0x0004 if dtype == 5 && count >= 3 => {
+                        lon_val = read_dms(val_raw as usize);
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(mut lat) = lat_val {
+                if lat_ref == Some('S') {
+                    lat = -lat.abs();
+                }
+                if (-90.0..=90.0).contains(&lat) {
+                    meta.gps_lat = Some(lat);
+                }
+            }
+            if let Some(mut lon) = lon_val {
+                if lon_ref == Some('W') {
+                    lon = -lon.abs();
+                }
+                if (-180.0..=180.0).contains(&lon) {
+                    meta.gps_lon = Some(lon);
+                }
+            }
+        }
+    }
+
     meta
 }
 
@@ -874,5 +1272,51 @@ mod tests {
         let m4 = parse_webp_exif_reader(&mut wcur);
         assert_eq!(m4.aperture_tag().as_deref(), Some("f2.8"));
         assert_eq!(m4.lens.as_deref(), Some("RF24-70mm_F2.8"));
+    }
+
+    #[test]
+    fn test_gps_exif_parsing_and_city() {
+        let mut buf = vec![0u8; 512];
+        buf[0..4].copy_from_slice(b"II*\x00");
+        buf[4..8].copy_from_slice(&8u32.to_le_bytes());
+
+        // IFD0 at 8: 1 entry -> GPS IFD (0x8825) at 40
+        buf[8..10].copy_from_slice(&1u16.to_le_bytes());
+        buf[10..12].copy_from_slice(&0x8825u16.to_le_bytes());
+        buf[12..14].copy_from_slice(&4u16.to_le_bytes());
+        buf[14..18].copy_from_slice(&1u32.to_le_bytes());
+        buf[18..22].copy_from_slice(&40u32.to_le_bytes());
+
+        // GPS IFD at 40: 4 entries
+        buf[40..42].copy_from_slice(&4u16.to_le_bytes());
+        let write_e = |b: &mut [u8], idx: usize, tag: u16, dtype: u16, cnt: u32, val: &[u8; 4]| {
+            let p = 42 + idx * 12;
+            b[p..p + 2].copy_from_slice(&tag.to_le_bytes());
+            b[p + 2..p + 4].copy_from_slice(&dtype.to_le_bytes());
+            b[p + 4..p + 8].copy_from_slice(&cnt.to_le_bytes());
+            b[p + 8..p + 12].copy_from_slice(val);
+        };
+        write_e(&mut buf, 0, 0x0001, 2, 2, b"N\0\0\0");
+        write_e(&mut buf, 1, 0x0002, 5, 3, &200u32.to_le_bytes());
+        write_e(&mut buf, 2, 0x0003, 2, 2, b"E\0\0\0");
+        write_e(&mut buf, 3, 0x0004, 5, 3, &240u32.to_le_bytes());
+
+        // Moscow: 55 deg 45 min 21 sec N, 37 deg 37 min 2 sec E
+        let write_rat = |b: &mut [u8], off: usize, n: u32, d: u32| {
+            b[off..off + 4].copy_from_slice(&n.to_le_bytes());
+            b[off + 4..off + 8].copy_from_slice(&d.to_le_bytes());
+        };
+        write_rat(&mut buf, 200, 55, 1);
+        write_rat(&mut buf, 208, 45, 1);
+        write_rat(&mut buf, 216, 21, 1);
+        write_rat(&mut buf, 240, 37, 1);
+        write_rat(&mut buf, 248, 37, 1);
+        write_rat(&mut buf, 256, 2, 1);
+
+        let m = parse_tiff_exif_full(&buf);
+        assert!(m.gps_lat.is_some());
+        assert!(m.gps_lon.is_some());
+        assert_eq!(m.city_tag().as_deref(), Some("Moscow"));
+        assert_eq!(m.country_tag().as_deref(), Some("RU"));
     }
 }

@@ -1,9 +1,18 @@
 use eframe::egui;
+use flate2::read::GzDecoder;
+use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
+
+#[derive(Clone, Debug)]
+pub struct ArchiveEntryInfo {
+    pub name: String,
+    pub size: u64,
+    pub is_dir: bool,
+}
 
 pub enum ArchiveOp {
     Pack {
@@ -13,6 +22,7 @@ pub enum ArchiveOp {
     Unpack {
         zip_path: PathBuf,
         dst_dir: PathBuf,
+        selected: Option<HashSet<String>>,
     },
 }
 
@@ -157,19 +167,282 @@ pub fn pack_to_zip_sync(
     (done_files, errors, cancelled)
 }
 
+pub fn is_supported_archive_path(path: &Path) -> bool {
+    let low = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    low.ends_with(".zip")
+        || low.ends_with(".tar")
+        || low.ends_with(".tar.gz")
+        || low.ends_with(".tgz")
+}
+
+fn is_tar_gz_path(path: &Path) -> bool {
+    let low = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    low.ends_with(".tar.gz") || low.ends_with(".tgz")
+}
+
+fn is_tar_path(path: &Path) -> bool {
+    let low = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    low.ends_with(".tar")
+}
+
+fn sanitize_rel_archive_path(raw: &str) -> Option<PathBuf> {
+    let norm = raw.replace('\\', "/");
+    let mut out = PathBuf::new();
+    for comp in Path::new(&norm).components() {
+        match comp {
+            Component::Normal(s) => out.push(s),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_tar_octal(slice: &[u8]) -> u64 {
+    let s = String::from_utf8_lossy(slice);
+    let trimmed = s.trim_matches(|c: char| c == '\0' || c == ' ');
+    u64::from_str_radix(trimmed, 8).unwrap_or(0)
+}
+
+fn parse_tar_name(header: &[u8; 512]) -> String {
+    let raw_name = &header[0..100];
+    let name_end = raw_name.iter().position(|&b| b == 0).unwrap_or(raw_name.len());
+    let name = String::from_utf8_lossy(&raw_name[..name_end]).to_string();
+    if &header[257..262] == b"ustar" {
+        let raw_pref = &header[345..500];
+        let pref_end = raw_pref.iter().position(|&b| b == 0).unwrap_or(raw_pref.len());
+        let pref = String::from_utf8_lossy(&raw_pref[..pref_end]).to_string();
+        if !pref.is_empty() {
+            return format!("{}/{}", pref.trim_end_matches('/'), name);
+        }
+    }
+    name
+}
+
+fn list_tar_reader<R: Read>(mut reader: R) -> Result<Vec<ArchiveEntryInfo>, String> {
+    let mut out = Vec::new();
+    let mut header = [0u8; 512];
+    let mut pax_long_name: Option<String> = None;
+
+    loop {
+        match reader.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e.to_string()),
+        }
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+        let size = parse_tar_octal(&header[124..136]);
+        let typeflag = header[156];
+        let mut name = pax_long_name.take().unwrap_or_else(|| parse_tar_name(&header));
+        let is_dir = typeflag == b'5' || name.ends_with('/');
+
+        let padded = ((size + 511) / 512) * 512;
+        if typeflag == b'L' && size > 0 && size <= 65536 {
+            let mut buf = vec![0u8; size as usize];
+            reader.read_exact(&mut buf).map_err(|e| e.to_string())?;
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            pax_long_name = Some(String::from_utf8_lossy(&buf[..end]).to_string());
+            let rem = padded - size;
+            if rem > 0 {
+                io::copy(&mut (&mut reader).take(rem), &mut io::sink()).map_err(|e| e.to_string())?;
+            }
+            continue;
+        }
+
+        if !name.is_empty() && (typeflag == b'0' || typeflag == 0 || typeflag == b'5') {
+            if is_dir && !name.ends_with('/') {
+                name.push('/');
+            }
+            out.push(ArchiveEntryInfo { name, size, is_dir });
+        }
+        if padded > 0 {
+            io::copy(&mut (&mut reader).take(padded), &mut io::sink()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(out)
+}
+
+fn unpack_tar_reader<R: Read>(
+    mut reader: R,
+    dst_dir: &Path,
+    selected: Option<&HashSet<String>>,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(usize, usize, &str),
+) -> (usize, Vec<String>, bool) {
+    if let Err(e) = fs::create_dir_all(dst_dir) {
+        return (0, vec![format!("{}: {}", dst_dir.display(), e)], false);
+    }
+
+    let mut header = [0u8; 512];
+    let mut pax_long_name: Option<String> = None;
+    let mut extracted = 0usize;
+    let mut idx = 0usize;
+    let mut errors = Vec::new();
+    let mut cancelled = false;
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        match reader.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => {
+                errors.push(e.to_string());
+                break;
+            }
+        }
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+        let size = parse_tar_octal(&header[124..136]);
+        let typeflag = header[156];
+        let name = pax_long_name.take().unwrap_or_else(|| parse_tar_name(&header));
+        let padded = ((size + 511) / 512) * 512;
+
+        if typeflag == b'L' && size > 0 && size <= 65536 {
+            let mut buf = vec![0u8; size as usize];
+            if let Err(e) = reader.read_exact(&mut buf) {
+                errors.push(e.to_string());
+                break;
+            }
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            pax_long_name = Some(String::from_utf8_lossy(&buf[..end]).to_string());
+            let rem = padded - size;
+            if rem > 0 {
+                let _ = io::copy(&mut (&mut reader).take(rem), &mut io::sink());
+            }
+            continue;
+        }
+
+        let is_selected = selected
+            .map(|sel| sel.contains(&name) || sel.contains(name.trim_end_matches('/')))
+            .unwrap_or(true);
+        let is_dir = typeflag == b'5' || name.ends_with('/');
+        idx += 1;
+
+        if is_selected && (typeflag == b'0' || typeflag == 0 || typeflag == b'5') {
+            if let Some(rel) = sanitize_rel_archive_path(&name) {
+                let out_path = dst_dir.join(&rel);
+                on_progress(idx, idx, &name);
+                if is_dir {
+                    if let Err(e) = fs::create_dir_all(&out_path) {
+                        errors.push(format!("{}: {}", out_path.display(), e));
+                    }
+                } else {
+                    if let Some(p) = out_path.parent() {
+                        let _ = fs::create_dir_all(p);
+                    }
+                    match File::create(&out_path) {
+                        Ok(mut out) => {
+                            if let Err(e) = io::copy(&mut (&mut reader).take(size), &mut out) {
+                                errors.push(format!("{}: {}", out_path.display(), e));
+                            } else {
+                                extracted += 1;
+                            }
+                        }
+                        Err(e) => {
+                            errors.push(format!("{}: {}", out_path.display(), e));
+                            let _ = io::copy(&mut (&mut reader).take(size), &mut io::sink());
+                        }
+                    }
+                    let rem = padded - size;
+                    if rem > 0 {
+                        let _ = io::copy(&mut (&mut reader).take(rem), &mut io::sink());
+                    }
+                    continue;
+                }
+            }
+        }
+
+        if padded > 0 {
+            let _ = io::copy(&mut (&mut reader).take(padded), &mut io::sink());
+        }
+    }
+
+    (extracted, errors, cancelled)
+}
+
+pub fn list_archive_detailed(path: &Path) -> Result<Vec<ArchiveEntryInfo>, String> {
+    if is_tar_gz_path(path) {
+        let file = File::open(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+        return list_tar_reader(GzDecoder::new(file));
+    }
+    if is_tar_path(path) {
+        let file = File::open(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+        return list_tar_reader(file);
+    }
+
+    let file = File::open(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let mut out = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            out.push(ArchiveEntryInfo {
+                name: entry.name().to_string(),
+                size: entry.size(),
+                is_dir: entry.is_dir(),
+            });
+        }
+    }
+    Ok(out)
+}
+
 pub fn unpack_zip_sync(
     zip_path: &Path,
     dst_dir: &Path,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(usize, usize, &str),
+) -> (usize, Vec<String>, bool) {
+    unpack_archive_sync(zip_path, dst_dir, None, cancel, on_progress)
+}
+
+pub fn unpack_archive_sync(
+    archive_path: &Path,
+    dst_dir: &Path,
+    selected: Option<&HashSet<String>>,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> (usize, Vec<String>, bool) {
-    let file = match File::open(zip_path) {
+    if is_tar_gz_path(archive_path) {
+        let file = match File::open(archive_path) {
+            Ok(f) => f,
+            Err(e) => return (0, vec![format!("{}: {}", archive_path.display(), e)], false),
+        };
+        return unpack_tar_reader(GzDecoder::new(file), dst_dir, selected, cancel, on_progress);
+    }
+    if is_tar_path(archive_path) {
+        let file = match File::open(archive_path) {
+            Ok(f) => f,
+            Err(e) => return (0, vec![format!("{}: {}", archive_path.display(), e)], false),
+        };
+        return unpack_tar_reader(file, dst_dir, selected, cancel, on_progress);
+    }
+
+    let file = match File::open(archive_path) {
         Ok(f) => f,
-        Err(e) => return (0, vec![format!("{}: {}", zip_path.display(), e)], false),
+        Err(e) => return (0, vec![format!("{}: {}", archive_path.display(), e)], false),
     };
     let mut archive = match zip::ZipArchive::new(file) {
         Ok(a) => a,
-        Err(e) => return (0, vec![format!("{}: {}", zip_path.display(), e)], false),
+        Err(e) => return (0, vec![format!("{}: {}", archive_path.display(), e)], false),
     };
     if let Err(e) = fs::create_dir_all(dst_dir) {
         return (0, vec![format!("{}: {}", dst_dir.display(), e)], false);
@@ -192,6 +465,12 @@ pub fn unpack_zip_sync(
                 continue;
             }
         };
+        let entry_name = entry.name().to_string();
+        if let Some(sel) = selected {
+            if !sel.contains(&entry_name) && !sel.contains(entry_name.trim_end_matches('/')) {
+                continue;
+            }
+        }
         let Some(rel_path) = entry.enclosed_name() else {
             continue;
         };
@@ -224,16 +503,13 @@ pub fn unpack_zip_sync(
 }
 
 pub fn list_zip_entries(zip_path: &Path, max_items: usize) -> Result<(usize, Vec<String>), String> {
-    let file = File::open(zip_path).map_err(|e| format!("{}: {}", zip_path.display(), e))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("{}: {}", zip_path.display(), e))?;
-    let total = archive.len();
-    let mut list = Vec::new();
-    for i in 0..total.min(max_items) {
-        if let Ok(entry) = archive.by_index(i) {
-            list.push(entry.name().to_string());
-        }
-    }
+    let entries = list_archive_detailed(zip_path)?;
+    let total = entries.len();
+    let list = entries
+        .into_iter()
+        .take(max_items)
+        .map(|e| e.name)
+        .collect();
     Ok((total, list))
 }
 
@@ -266,16 +542,25 @@ pub fn start_archive_job(op: ArchiveOp, ctx: egui::Context) -> ArchiveJob {
                     cancelled,
                 });
             }
-            ArchiveOp::Unpack { zip_path, dst_dir } => {
-                let (count, errors, cancelled) =
-                    unpack_zip_sync(&zip_path, &dst_dir, &cancel_worker, |done, total, cur| {
+            ArchiveOp::Unpack {
+                zip_path,
+                dst_dir,
+                selected,
+            } => {
+                let (count, errors, cancelled) = unpack_archive_sync(
+                    &zip_path,
+                    &dst_dir,
+                    selected.as_ref(),
+                    &cancel_worker,
+                    |done, total, cur| {
                         let _ = tx.send(ArchiveMsg::Progress {
                             done,
                             total,
                             current: cur.to_string(),
                         });
                         ctx.request_repaint();
-                    });
+                    },
+                );
                 let _ = tx.send(ArchiveMsg::Done {
                     is_pack: false,
                     count,
@@ -333,6 +618,51 @@ mod tests {
         assert_eq!(ext_cnt, 2);
         assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"hello zip");
         assert_eq!(fs::read(dst.join("sub").join("b.txt")).unwrap(), b"nested content");
+
+        // Selective unpack test
+        let dst_sel = dir.join("out_sel");
+        let mut sel = HashSet::new();
+        sel.insert("a.txt".to_string());
+        let (sel_cnt, sel_errs, _) =
+            unpack_archive_sync(&zip_path, &dst_sel, Some(&sel), &cancel, |_, _, _| {});
+        assert!(sel_errs.is_empty());
+        assert_eq!(sel_cnt, 1);
+        assert!(dst_sel.join("a.txt").exists());
+        assert!(!dst_sel.join("sub").join("b.txt").exists());
+
+        // TAR.GZ roundtrip test
+        let tgz_path = dir.join("sample.tar.gz");
+        {
+            use flate2::write::GzEncoder;
+            use flate2::Compression;
+            let mut tar_bytes = Vec::new();
+            let mut hdr = [0u8; 512];
+            let name = b"hello.txt";
+            hdr[..name.len()].copy_from_slice(name);
+            let payload = b"TAR_GZ_OK";
+            let sz_oct = format!("{:011o}\0", payload.len());
+            hdr[124..136].copy_from_slice(sz_oct.as_bytes());
+            hdr[156] = b'0';
+            hdr[148..156].copy_from_slice(b"        ");
+            let sum: u32 = hdr.iter().map(|&b| b as u32).sum();
+            hdr[148..156].copy_from_slice(format!("{:06o}\0 ", sum).as_bytes());
+            tar_bytes.extend_from_slice(&hdr);
+            tar_bytes.extend_from_slice(payload);
+            tar_bytes.resize(512 + 512, 0);
+            tar_bytes.extend_from_slice(&[0u8; 1024]);
+            let f = File::create(&tgz_path).unwrap();
+            let mut gz = GzEncoder::new(f, Compression::default());
+            io::Write::write_all(&mut gz, &tar_bytes).unwrap();
+            gz.finish().unwrap();
+        }
+        let entries = list_archive_detailed(&tgz_path).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "hello.txt");
+        let dst_tar = dir.join("out_tar");
+        let (tc, te, _) = unpack_archive_sync(&tgz_path, &dst_tar, None, &cancel, |_, _, _| {});
+        assert!(te.is_empty());
+        assert_eq!(tc, 1);
+        assert_eq!(fs::read(dst_tar.join("hello.txt")).unwrap(), b"TAR_GZ_OK");
 
         let _ = fs::remove_dir_all(&dir);
     }

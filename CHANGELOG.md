@@ -1,5 +1,43 @@
 # История изменений / Changelog — ReStem
 
+## [v1.8.0] — 2026-12-25
+### 🇷🇺 Что нового
+* **Прокачка Умных тегов, EXIF GPS и очистки медиаимён:**
+  * **Fallback-цепочки и модификаторы тегов:** поддержка `{exif_date|media_date|date}`, форматов дат `{date:%Y-%m}`, дополнения нулями `{season:02}`, регистра `:upper` / `:lower` / `:title` / `:san`.
+  * **EXIF GPS и офлайн-геолокация:** чтение координат из EXIF (`JPEG`/`HEIC`/`RAW`/`TIFF`/`PNG`/`WebP`) с тегами `{gps}`, `{lat}`, `{lon}`, `{city}`, `{country}` (встроенная офлайн-база ~170+ крупных городов мира и СНГ).
+  * **Очистка релизов, скобок, обмен частей и теги сериалов:** опции **«🧹 Очистить торрент/релиз-теги»**, **«✂ Удалить скобки (...) / [...]»**, **«⇄ Обмен по разделителю»**, теги `{season}`, `{episode}`, `{s_ep}` (`S01E05`), а также кнопки **«📄 CSV» / «📄 TXT»** для экспорта таблицы предпросмотра.
+* **Просмотрщик Lister (`F3`) и Side-by-Side Diff (`Shift+F3`):**
+  * Отдельное окно просмотра больших файлов до 2 МБ с номерами строк, поиском по тексту, переключением кодировки (`UTF-8` / `Windows-1251`) и `HEX`-дампом.
+  * Построчное сравнение двух выбранных файлов (**Side-by-Side Diff**) с цветовой подсветкой добавлений, удалений и изменений.
+* **Размеры папок, Предпросмотр синхронизации + Зеркало и Системный буфер обмена:**
+  * Кнопка **«📊 Размеры» (`Alt+Shift+Enter`)** считает реальный объём папок в фоне и рисует индикатор заполнения прямо в столбце размера.
+  * Диалог **«⚡ Синхр.»**: выбор направления (`◀ Левая → Правая`, `▶ Правая → Левая`, `↔ Двусторонняя`), режим **«🪞 Зеркало»** (удаление лишнего в Корзину) и предпросмотр списка действий перед стартом.
+  * Системный буфер обмена файлов (`Ctrl+C` / `Ctrl+X` / `Ctrl+V` через `CF_HDROP` с Проводником Windows), выделение диапазона `Shift+Click`, выбор по расширению **`.ext` (`Alt+=`)** и кнопка запуска терминала **`>_`**.
+* **Утилиты и автоматизация (`🔐 Хеши`, Выборочный ZIP/TAR, Атрибуты + ID3, Палитра команд, Автопресеты):**
+  * **Менеджер контрольных сумм (`🔐 Хеши`):** пакетный расчёт `CRC32` и `SHA-256`, сравнение со вставленным хешем, сохранение и проверка `.sha256` / `.sfv`.
+  * **Выборочная распаковка архивов + `.tar` / `.tar.gz` / `.tgz`:** возможность отметить отдельные файлы внутри архива перед распаковкой.
+  * В окне **«🕒 Даты/ID3»** добавлены вкладки **«🏷 Атрибуты»** (`Только чтение`, `Скрытый`, `Архивный`) и **«🎵 ID3-теги MP3»** (запись UTF-16 `ID3v2.3` с сохранением обложки альбома).
+  * **Палитра команд (`Ctrl+P` / `Ctrl+K`)**, **Автопресеты папок** (`📁 Автопресеты`) и окно **«📋 Фоновые задачи и журнал»**.
+
+### 🇬🇧 What's New
+* **Smart Tag Chains, Modifiers, EXIF GPS & Media Cleanup:**
+  * **Fallback & Modifiers:** `{exif_date|media_date|date}`, date formatting `{date:%Y-%m}`, zero-padding `{season:02}`, and `:upper` / `:lower` / `:title` / `:san`.
+  * **EXIF GPS & Offline City Lookup:** parses GPS IFD across `JPEG`/`HEIC`/`RAW`/`TIFF`/`PNG`/`WebP` into `{gps}`, `{lat}`, `{lon}`, `{city}`, `{country}` via a built-in offline city database.
+  * **Release Cleanup, Brackets, Delimiter Swap, Series Tags & CSV/TXT Export:** clean torrent/release tags, strip `(...)` / `[...]`, swap parts around delimiter (` - `), extract `{season}` / `{episode}` / `{s_ep}`, and export preview tables to `.csv` / `.txt`.
+* **Lister (`F3`) & Side-by-Side Text Diff (`Shift+F3`):**
+  * Dedicated viewer for files up to 2 MB with line numbers, text search, `UTF-8` / `Windows-1251` encoding switch, `HEX` dump, and line-by-line **Side-by-Side Diff** for 2 files.
+* **Folder Sizes, Sync Preview + Mirror & System File Clipboard:**
+  * **📊 Sizes (`Alt+Shift+Enter`)** computes folder sizes asynchronously with a proportional bar in the Size column.
+  * **⚡ Sync** modal previews Copy / Update / Mirror-Trash actions for Left→Right, Right→Left, and Bidirectional sync.
+  * Windows `CF_HDROP` file clipboard (`Ctrl+C` / `Ctrl+X` / `Ctrl+V` with Explorer), `Shift+Click` range selection, `.ext` same-extension select (`Alt+=`), and **`>_` Open Terminal** button.
+* **Checksums, Selective ZIP/TAR, Attributes + MP3 ID3 Editor, Command Palette & Folder Rules:**
+  * **🔐 Checksum Manager:** batch `CRC32` / `SHA-256`, hash compare, and `.sha256` / `.sfv` creation & verification.
+  * **Selective archive unpack** plus pure-Rust `.tar` / `.tar.gz` / `.tgz` support.
+  * Added **🏷 Attributes** (`Read-Only`, `Hidden`, `Archive`) and **🎵 MP3 ID3v2.3 Tag Writer** (preserving album cover art) to the **🕒 Dates/ID3** dialog.
+  * **Command Palette (`Ctrl+P`)**, **Folder Preset Rules**, and **Background Tasks & Operation Log** drawer.
+
+---
+
 ## [v1.7.0] — 2026-12-02
 ### 🇷🇺 Что нового
 * **Вкладки панелей (`Ctrl+T` / `Ctrl+W`), История навигации и Закладки (`Ctrl+D`):**

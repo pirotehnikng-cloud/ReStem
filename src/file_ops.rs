@@ -466,6 +466,547 @@ pub fn start_transfer_job(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncDirection {
+    LeftToRight,
+    RightToLeft,
+    Bidirectional,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncActionKind {
+    CopyNew,
+    UpdateNewer,
+    DeleteExtra,
+}
+
+#[derive(Clone, Debug)]
+pub struct SyncPlanItem {
+    pub kind: SyncActionKind,
+    pub src: PathBuf,
+    pub dst: PathBuf,
+    pub size: u64,
+}
+
+pub enum FolderSizeMsg {
+    Item { dir: PathBuf, size: u64 },
+    Done,
+}
+
+pub struct FolderSizeJob {
+    pub rx: mpsc::Receiver<FolderSizeMsg>,
+    pub cancel: Arc<AtomicBool>,
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileAttrs {
+    pub readonly: bool,
+    pub hidden: bool,
+    pub archive: bool,
+}
+
+pub fn build_sync_plan(
+    left_entries: &[FsEntry],
+    right_entries: &[FsEntry],
+    left_marks: &HashMap<PathBuf, CompareStatus>,
+    right_marks: &HashMap<PathBuf, CompareStatus>,
+    left_dir: &Path,
+    right_dir: &Path,
+    direction: SyncDirection,
+    mirror_delete: bool,
+) -> Vec<SyncPlanItem> {
+    let mut plan = Vec::new();
+    let add_from_side = |entries: &[FsEntry],
+                         marks: &HashMap<PathBuf, CompareStatus>,
+                         target_dir: &Path,
+                         plan: &mut Vec<SyncPlanItem>| {
+        for e in entries {
+            if e.is_dir {
+                continue;
+            }
+            match marks.get(&e.path) {
+                Some(CompareStatus::Unique) => plan.push(SyncPlanItem {
+                    kind: SyncActionKind::CopyNew,
+                    src: e.path.clone(),
+                    dst: target_dir.join(&e.name),
+                    size: e.size,
+                }),
+                Some(CompareStatus::Newer) => plan.push(SyncPlanItem {
+                    kind: SyncActionKind::UpdateNewer,
+                    src: e.path.clone(),
+                    dst: target_dir.join(&e.name),
+                    size: e.size,
+                }),
+                _ => {}
+            }
+        }
+    };
+
+    match direction {
+        SyncDirection::LeftToRight => {
+            add_from_side(left_entries, left_marks, right_dir, &mut plan);
+            if mirror_delete {
+                for e in right_entries {
+                    if !e.is_dir && right_marks.get(&e.path) == Some(&CompareStatus::Unique) {
+                        plan.push(SyncPlanItem {
+                            kind: SyncActionKind::DeleteExtra,
+                            src: e.path.clone(),
+                            dst: e.path.clone(),
+                            size: e.size,
+                        });
+                    }
+                }
+            }
+        }
+        SyncDirection::RightToLeft => {
+            add_from_side(right_entries, right_marks, left_dir, &mut plan);
+            if mirror_delete {
+                for e in left_entries {
+                    if !e.is_dir && left_marks.get(&e.path) == Some(&CompareStatus::Unique) {
+                        plan.push(SyncPlanItem {
+                            kind: SyncActionKind::DeleteExtra,
+                            src: e.path.clone(),
+                            dst: e.path.clone(),
+                            size: e.size,
+                        });
+                    }
+                }
+            }
+        }
+        SyncDirection::Bidirectional => {
+            add_from_side(left_entries, left_marks, right_dir, &mut plan);
+            add_from_side(right_entries, right_marks, left_dir, &mut plan);
+        }
+    }
+    plan
+}
+
+pub fn start_sync_plan_job(plan: Vec<SyncPlanItem>, ctx: egui::Context) -> TransferJob {
+    let mut copy_items = Vec::new();
+    let mut trash_items = Vec::new();
+    for item in plan {
+        match item.kind {
+            SyncActionKind::CopyNew | SyncActionKind::UpdateNewer => {
+                copy_items.push(TransferItem {
+                    src: item.src,
+                    dst: item.dst,
+                    is_dir: false,
+                    size: item.size,
+                });
+            }
+            SyncActionKind::DeleteExtra => {
+                trash_items.push(item.src);
+            }
+        }
+    }
+
+    let total_items = copy_items.len() + trash_items.len();
+    let total_bytes: u64 = copy_items.iter().map(|i| i.size).sum();
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_worker = Arc::clone(&cancel);
+
+    std::thread::spawn(move || {
+        let mut res = execute_transfer_sync(
+            &copy_items,
+            TransferMode::Copy,
+            ConflictPolicy::Overwrite,
+            &cancel_worker,
+            |done, _tot, dbytes, tbytes, name| {
+                let _ = tx.send(TransferMsg::Progress {
+                    done_items: done,
+                    total_items,
+                    done_bytes: dbytes,
+                    total_bytes: tbytes,
+                    current_name: name.to_string(),
+                });
+                ctx.request_repaint();
+            },
+        );
+        if !res.cancelled && !trash_items.is_empty() {
+            if let Err(e) = trash::delete_all(&trash_items) {
+                res.errors.push(format!("Trash: {}", e));
+            } else {
+                res.succeeded += trash_items.len();
+            }
+        }
+        let _ = tx.send(TransferMsg::Done {
+            mode: TransferMode::Copy,
+            succeeded: res.succeeded,
+            skipped: res.skipped,
+            errors: res.errors,
+            cancelled: res.cancelled,
+        });
+        ctx.request_repaint();
+    });
+
+    TransferJob {
+        mode: TransferMode::Copy,
+        rx,
+        cancel,
+        done_items: 0,
+        total_items,
+        done_bytes: 0,
+        total_bytes,
+        current_name: String::new(),
+    }
+}
+
+pub fn compute_dir_size_sync(dir: &Path, cancel: &AtomicBool) -> u64 {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut total = 0u64;
+    while let Some(cur) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(rd) = fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let p = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(p);
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+pub fn start_folder_size_job(dirs: Vec<PathBuf>, ctx: egui::Context) -> FolderSizeJob {
+    let total = dirs.len();
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_worker = Arc::clone(&cancel);
+
+    std::thread::spawn(move || {
+        for dir in dirs {
+            if cancel_worker.load(Ordering::Relaxed) {
+                break;
+            }
+            let sz = compute_dir_size_sync(&dir, &cancel_worker);
+            if !cancel_worker.load(Ordering::Relaxed) {
+                let _ = tx.send(FolderSizeMsg::Item { dir, size: sz });
+                ctx.request_repaint();
+            }
+        }
+        let _ = tx.send(FolderSizeMsg::Done);
+        ctx.request_repaint();
+    });
+
+    FolderSizeJob {
+        rx,
+        cancel,
+        done: 0,
+        total,
+    }
+}
+
+pub fn open_terminal_in(dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let dir_str = dir.display().to_string().replace('\'', "''");
+        let ps_cmd = format!("Set-Location -LiteralPath '{}'", dir_str);
+        std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "start",
+                "",
+                "powershell.exe",
+                "-NoExit",
+                "-Command",
+                &ps_cmd,
+            ])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let dir_str = dir.display().to_string();
+        for term in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
+            if std::process::Command::new(term)
+                .current_dir(&dir_str)
+                .spawn()
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Err("No terminal emulator found".to_string())
+    }
+}
+
+pub fn get_file_attrs(path: &Path) -> Option<FileAttrs> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn GetFileAttributesW(lpFileName: *const u16) -> u32;
+        }
+        const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let raw = unsafe { GetFileAttributesW(wide.as_ptr()) };
+        if raw == INVALID_FILE_ATTRIBUTES {
+            return None;
+        }
+        Some(FileAttrs {
+            readonly: (raw & 0x1) != 0,
+            hidden: (raw & 0x2) != 0,
+            archive: (raw & 0x20) != 0,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let meta = fs::metadata(path).ok()?;
+        let hidden = path
+            .file_name()
+            .map(|n| n.to_string_lossy().starts_with('.'))
+            .unwrap_or(false);
+        Some(FileAttrs {
+            readonly: meta.permissions().readonly(),
+            hidden,
+            archive: false,
+        })
+    }
+}
+
+pub fn set_file_attrs(
+    path: &Path,
+    readonly: Option<bool>,
+    hidden: Option<bool>,
+    archive: Option<bool>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn GetFileAttributesW(lpFileName: *const u16) -> u32;
+            fn SetFileAttributesW(lpFileName: *const u16, dwFileAttributes: u32) -> i32;
+        }
+        const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut raw = unsafe { GetFileAttributesW(wide.as_ptr()) };
+        if raw == INVALID_FILE_ATTRIBUTES {
+            return Err(format!("Cannot read attributes: {}", path.display()));
+        }
+        if let Some(v) = readonly {
+            if v { raw |= 0x1; } else { raw &= !0x1; }
+        }
+        if let Some(v) = hidden {
+            if v { raw |= 0x2; } else { raw &= !0x2; }
+        }
+        if let Some(v) = archive {
+            if v { raw |= 0x20; } else { raw &= !0x20; }
+        }
+        let ok = unsafe { SetFileAttributesW(wide.as_ptr(), raw) };
+        if ok == 0 {
+            return Err(format!("Cannot set attributes: {}", path.display()));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hidden, archive);
+        if let Some(ro) = readonly {
+            let mut perms = fs::metadata(path)
+                .map_err(|e| e.to_string())?
+                .permissions();
+            perms.set_readonly(ro);
+            fs::set_permissions(path, perms).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+static FALLBACK_FILE_CLIPBOARD: std::sync::Mutex<Option<(Vec<PathBuf>, bool)>> =
+    std::sync::Mutex::new(None);
+
+pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("No paths selected".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn OpenClipboard(hWndNewOwner: usize) -> i32;
+            fn CloseClipboard() -> i32;
+            fn EmptyClipboard() -> i32;
+            fn SetClipboardData(uFormat: u32, hMem: usize) -> usize;
+            fn RegisterClipboardFormatW(lpszFormat: *const u16) -> u32;
+            fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> usize;
+            fn GlobalLock(hMem: usize) -> *mut u8;
+            fn GlobalUnlock(hMem: usize) -> i32;
+            fn GlobalFree(hMem: usize) -> usize;
+        }
+        const CF_HDROP: u32 = 15;
+        const GMEM_MOVEABLE: u32 = 0x0002;
+        const GMEM_ZEROINIT: u32 = 0x0040;
+
+        let mut wide_chars: Vec<u16> = Vec::new();
+        for p in paths {
+            wide_chars.extend(p.as_os_str().encode_wide());
+            wide_chars.push(0);
+        }
+        wide_chars.push(0);
+
+        let header_size = 20usize; // sizeof(DROPFILES)
+        let total_bytes = header_size + wide_chars.len() * 2;
+        let h_drop = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes) };
+        if h_drop == 0 {
+            return Err("GlobalAlloc failed for CF_HDROP".to_string());
+        }
+        unsafe {
+            let ptr = GlobalLock(h_drop);
+            if ptr.is_null() {
+                GlobalFree(h_drop);
+                return Err("GlobalLock failed".to_string());
+            }
+            // DROPFILES { pFiles: 20, pt: (0,0), fNC: 0, fWide: 1 }
+            std::ptr::copy_nonoverlapping(20u32.to_le_bytes().as_ptr(), ptr, 4);
+            std::ptr::copy_nonoverlapping(1u32.to_le_bytes().as_ptr(), ptr.add(16), 4);
+            std::ptr::copy_nonoverlapping(
+                wide_chars.as_ptr() as *const u8,
+                ptr.add(header_size),
+                wide_chars.len() * 2,
+            );
+            GlobalUnlock(h_drop);
+        }
+
+        let fmt_name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
+        let drop_effect_fmt = unsafe { RegisterClipboardFormatW(fmt_name.as_ptr()) };
+        let h_eff = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) };
+        if h_eff != 0 {
+            unsafe {
+                let ptr = GlobalLock(h_eff);
+                if !ptr.is_null() {
+                    let eff: u32 = if cut { 2 } else { 1 };
+                    std::ptr::copy_nonoverlapping(eff.to_le_bytes().as_ptr(), ptr, 4);
+                    GlobalUnlock(h_eff);
+                }
+            }
+        }
+
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                GlobalFree(h_drop);
+                if h_eff != 0 {
+                    GlobalFree(h_eff);
+                }
+                return Err("OpenClipboard failed".to_string());
+            }
+            EmptyClipboard();
+            if SetClipboardData(CF_HDROP, h_drop) == 0 {
+                CloseClipboard();
+                GlobalFree(h_drop);
+                if h_eff != 0 {
+                    GlobalFree(h_eff);
+                }
+                return Err("SetClipboardData(CF_HDROP) failed".to_string());
+            }
+            if drop_effect_fmt != 0 && h_eff != 0 {
+                if SetClipboardData(drop_effect_fmt, h_eff) == 0 {
+                    GlobalFree(h_eff);
+                }
+            } else if h_eff != 0 {
+                GlobalFree(h_eff);
+            }
+            CloseClipboard();
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(mut guard) = FALLBACK_FILE_CLIPBOARD.lock() {
+            *guard = Some((paths.to_vec(), cut));
+        }
+        Ok(())
+    }
+}
+
+pub fn clipboard_get_files() -> Result<(Vec<PathBuf>, bool), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        extern "system" {
+            fn IsClipboardFormatAvailable(format: u32) -> i32;
+            fn OpenClipboard(hWndNewOwner: usize) -> i32;
+            fn CloseClipboard() -> i32;
+            fn GetClipboardData(uFormat: u32) -> usize;
+            fn RegisterClipboardFormatW(lpszFormat: *const u16) -> u32;
+            fn GlobalLock(hMem: usize) -> *const u8;
+            fn GlobalUnlock(hMem: usize) -> i32;
+            fn DragQueryFileW(hDrop: usize, iFile: u32, lpszFile: *mut u16, cch: u32) -> u32;
+        }
+        const CF_HDROP: u32 = 15;
+        unsafe {
+            if IsClipboardFormatAvailable(CF_HDROP) == 0 {
+                return Ok((Vec::new(), false));
+            }
+            if OpenClipboard(0) == 0 {
+                return Err("OpenClipboard failed".to_string());
+            }
+            let h_drop = GetClipboardData(CF_HDROP);
+            if h_drop == 0 {
+                CloseClipboard();
+                return Ok((Vec::new(), false));
+            }
+            let count = DragQueryFileW(h_drop, 0xFFFF_FFFF, std::ptr::null_mut(), 0);
+            let mut paths = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let len = DragQueryFileW(h_drop, i, std::ptr::null_mut(), 0);
+                if len > 0 {
+                    let mut buf = vec![0u16; len as usize + 1];
+                    let copied = DragQueryFileW(h_drop, i, buf.as_mut_ptr(), len + 1);
+                    if copied > 0 {
+                        let os = std::ffi::OsString::from_wide(&buf[..copied as usize]);
+                        paths.push(PathBuf::from(os));
+                    }
+                }
+            }
+
+            let mut is_cut = false;
+            let fmt_name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
+            let drop_effect_fmt = RegisterClipboardFormatW(fmt_name.as_ptr());
+            if drop_effect_fmt != 0 {
+                let h_eff = GetClipboardData(drop_effect_fmt);
+                if h_eff != 0 {
+                    let ptr = GlobalLock(h_eff);
+                    if !ptr.is_null() {
+                        let mut b = [0u8; 4];
+                        std::ptr::copy_nonoverlapping(ptr, b.as_mut_ptr(), 4);
+                        let eff = u32::from_le_bytes(b);
+                        is_cut = (eff & 2) != 0;
+                        GlobalUnlock(h_eff);
+                    }
+                }
+            }
+            CloseClipboard();
+            Ok((paths, is_cut))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let guard = FALLBACK_FILE_CLIPBOARD
+            .lock()
+            .map_err(|_| "Clipboard lock error".to_string())?;
+        Ok(guard.clone().unwrap_or_else(|| (Vec::new(), false)))
+    }
+}
+
 pub fn compute_pane_comparison(
     left: &[FsEntry],
     right: &[FsEntry],
@@ -710,5 +1251,18 @@ mod tests {
         assert_eq!(sync.len(), 2);
         assert!(sync.iter().any(|i| i.dst == Path::new("R").join("newer.txt")));
         assert!(sync.iter().any(|i| i.dst == Path::new("R").join("only_l.txt")));
+
+        let plan = build_sync_plan(
+            &l,
+            &r,
+            &lm,
+            &rm,
+            Path::new("L"),
+            Path::new("R"),
+            SyncDirection::LeftToRight,
+            true,
+        );
+        assert_eq!(plan.len(), 3);
+        assert!(plan.iter().any(|i| i.kind == SyncActionKind::DeleteExtra && i.src == Path::new("R/only_r.txt")));
     }
 }

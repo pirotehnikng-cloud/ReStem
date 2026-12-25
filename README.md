@@ -13,7 +13,7 @@
 
 <br>
 
-[![Скачать ReStem v1.7.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.7.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.7.0.exe)
+[![Скачать ReStem v1.8.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.8.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.8.0.exe)
 
 <br>
 
@@ -27,19 +27,20 @@
 
 **ReStem** — это легковесная нативная десктопная утилита для пакетного переименования файлов и каталогов, написанная на языке **Rust** с использованием графического движка `eframe` (`egui`). Программа работает из единого портативного `.exe` файла, запускается за миллисекунды, не требует установки сторонних библиотек и плавно отображает десятки тысяч объектов благодаря виртуальной таблице.
 
-### ✨ Ключевые возможности (v1.7.0)
+### ✨ Ключевые возможности (v1.8.0)
 
-* **Опциональный двухпанельный режим (Total Commander) + Вкладки и Сессия:**
-  * Кнопка **«◫ 2 панели»** (`Ctrl+2`) включает две независимые файловые панели с вкладками (`Ctrl+T` / `Ctrl+W`), историей переходов (`◀`/`▶`, `Alt+←`/`Alt+→`), избранными папками (`★` / `Ctrl+D`), выбором дисков (`C:`, `D:`, …), индикатором свободного места на диске (`💾`) и нижней панелью клавиш (`F3`–`F8`, `Alt+F5 ZIP`, `Alt+F7 Поиск`, `Alt+F9 Распак.`, `Tab`).
-  * Классическая клавиатурная навигация (`↑`/`↓`, `Space`/`Insert` — отметить и перейти ниже, `Enter` — открыть, `Backspace` — на уровень вверх), выделение по маске **«🎯 Маска»** (`Ctrl+M`), контекстное меню по **ПКМ** и автосохранение вкладок/закладок в `restem_session.json`.
-  * **Копирование/перенос с переименованием по правилам ReStem**, **Сравнение папок (`⇄ Сравнить`)** и синхронизация в 1 клик **«⚡ Синхр. →»** (перенос `★ Уникальных` и `▲ Более новых` файлов).
-  * **Встроенный ZIP (`Alt+F5` / `Alt+F9`)**, **Массовое изменение дат файлов («🕒 Даты» — из EXIF/MediaInfo или сдвиг часа)** и **Глубокий поиск файлов (`Alt+F7`) + «📋 На панель»**.
+* **Опциональный двухпанельный режим (Total Commander), Вкладки, Lister (`F3`), Diff и Буфер обмена:**
+  * Кнопка **«◫ 2 панели»** (`Ctrl+2`) включает две независимые файловые панели с вкладками (`Ctrl+T` / `Ctrl+W`), историей переходов (`◀`/`▶`, `Alt+←`/`Alt+→`), избранными папками (`★` / `Ctrl+D`), выбором дисков (`C:`, `D:`, …), свободным местом на диске (`💾`), кнопкой терминала **`>_`** и нижней панелью клавиш (`F3`–`F8`, `⚖ Diff`, `Alt+F5 ZIP`, `Alt+F7 Поиск`, `Alt+F9 Распак.`, `Tab`).
+  * **Просмотрщик Lister (`F3`) + Side-by-Side Diff (`Shift+F3`):** просмотр текста (`UTF-8` / `Windows-1251`, поиск, номера строк), `HEX`-дамп и построчное сравнение двух файлов.
+  * **Системный буфер обмена (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`)** с Проводником Windows (`CF_HDROP`), `Shift+Click` выделение диапазона, выделение с тем же расширением **`.ext` (`Alt+=`)**, подсчёт реальных размеров папок **«📊 Размеры» (`Alt+Shift+Enter`)** и контекстное меню по **ПКМ**.
+  * **Предпросмотр синхронизации папок (`⚡ Синхр.`)** с двусторонним режимом и опцией **«🪞 Зеркало»**, **выборочная распаковка `.zip` / `.tar` / `.tar.gz` / `.tgz`**, **менеджер контрольных сумм (`🔐 Хеши` `.sha256` / `.sfv`)**, **редактор дат, атрибутов Windows и ID3v2-тегов MP3**, **палитра команд (`Ctrl+P`)**, **автопресеты папок** и **журнал фоновых задач**.
 
-* **Умные теги (Smart Tags), EXIF (JPEG/HEIC/WebP/PNG/RAW), MediaInfo, Аудио и Документы:**
-  * Динамическая подстановка переменных прямо в полях префикса, суффикса, вставки по позиции, замены и шаблона подпапок:
-    * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}`, `{rand4}`, `{uuid8}` — даты файла, родительская папка, компактный размер (`15MB`), ленивые CRC32 / SHA-256 и стабильные ID файла.
+* **Умные теги (Fallback + Модификаторы), EXIF GPS, MediaInfo, Аудио, Сериалы и Очистка релизов:**
+  * Поддержка fallback-цепочек `{exif_date|media_date|date}` и модификаторов (`{date:%Y-%m}`, `{season:02}`, `:upper`, `:lower`, `:title`, `:san`) прямо в полях правил и шаблоне подпапок:
+    * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}`, `{rand4}`, `{uuid8}` — даты файла, родительская папка, размер (`15MB`), ленивые CRC32 / SHA-256 и стабильные ID файла.
+    * **Сериалы и очистка релизов:** `{season}`, `{episode}`, `{s_ep}` (`S01E05`), удаление скобок `(...)`/`[...]`, очистка торрент-тегов (`1080p`, `WEB-DL`, `x264`…) и обмен частей по разделителю (` - `).
     * **Документы (`PDF`, `DOCX`, `TXT`, `MD`):** `{doc_title}`, `{doc_author}`, `{pages}`.
-    * **Фото EXIF (`JPEG`, `HEIC`, `WebP`, `PNG`, `TIFF`, `DNG`, `CR2`, `NEF`, `ARW`):** `{exif_date}`, `{exif_time}` (`ЧЧ-ММ-СС`), `{camera}`, `{lens}`, `{iso}`, `{aperture}` (`f2.8`), `{shutter}` (`1-500s`), `{w}x{h}`, `{w}`, `{h}`.
+    * **Фото EXIF (`JPEG`, `HEIC`, `WebP`, `PNG`, `TIFF`, `DNG`, `CR2`, `NEF`, `ARW`):** `{exif_date}`, `{exif_time}`, `{camera}`, `{lens}`, `{iso}`, `{aperture}`, `{shutter}`, `{w}x{h}`, `{w}`, `{h}`, плюс GPS-теги `{gps}`, `{lat}`, `{lon}`, `{city}`, `{country}`.
     * **Видео-теги MediaInfo** (встроенный портативный парсер `MP4`, `M4V`, `MOV`, `3GP`, `MKV`, `WebM`, `AVI`, `FLV` + fallback через `MediaInfo CLI` / `ffprobe` для `TS`, `M2TS`, `WMV`, `MPG`, `VOB`, `OGV`): `{res}`, `{vcodec}`, `{acodec}`, `{ach}`, `{fps}`, `{duration}`, `{bitrate}`, `{hdr}`, `{media_date}`.
     * **Аудио-теги (`MP3` ID3v1/v2, `FLAC`, `OGG`, `Opus`, `M4A`, `WAV`):** `{artist}`, `{album}`, `{title}`, `{track}`, `{audio_year}`, `{genre}`, `{audio_bitrate}`, `{sample_rate}`.
 * **Парные файлы (Sidecars), раскладка по подпапкам и ручная правка:**
@@ -104,6 +105,10 @@
 
 | Сочетание клавиш | Действие |
 |---|---|
+| `Ctrl + P` / `Ctrl + K` | Палитра команд |
+| `Ctrl + C` / `Ctrl + X` / `Ctrl + V` | Системный буфер обмена файлов (с Проводником Windows) |
+| `Alt + Shift + Enter` / `Alt + =` | Посчитать размеры папок / Выделить с тем же расширением |
+| `F3` / `Shift + F3` | Просмотрщик Lister (Текст/HEX) / Сравнение 2 файлов (Diff) |
 | `Ctrl + 2` | Включить/выключить двухпанельный режим (Total Commander) |
 | `Ctrl + T` / `Ctrl + W` | Новая вкладка / Закрыть текущую вкладку |
 | `Ctrl + D` / `Ctrl + M` | Добавить в избранное / Выделить или снять по маске (`*.jpg;*.png`) |
@@ -123,10 +128,10 @@
 
 ### 🚀 Скачивание и запуск
 
-1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.7.0.exe`)**](../../releases/latest/download/restem_1.7.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
-2. Запустите `restem_1.7.0.exe` — установка не требуется.
+1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.8.0.exe`)**](../../releases/latest/download/restem_1.8.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
+2. Запустите `restem_1.8.0.exe` — установка не требуется.
 3. Нажмите **«📁 Папка...»** (`Ctrl+O`), перетащите каталог мышью в окно программы или откройте папку через контекстное меню Проводника Windows.
-4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.7.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
+4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.8.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
 
 ---
 
@@ -145,19 +150,20 @@
 
 **ReStem** is a lightweight, native desktop utility for batch renaming files and directories, built in **Rust** using the `eframe` (`egui`) immediate-mode GUI framework. It runs from a single portable `.exe` with zero external dependencies, launches instantaneously, and smoothly handles tens of thousands of items using virtual table rendering.
 
-### ✨ Key Features (v1.7.0)
+### ✨ Key Features (v1.8.0)
 
-* **Optional Dual-Pane Mode (Total Commander Style) + Tabs & Persistent Session:**
-  * Toggle **◫ Dual Pane** (`Ctrl+2`) for independent Left/Right panes with tabs (`Ctrl+T` / `Ctrl+W`), Back/Forward history (`Alt+Left` / `Alt+Right`), bookmarks (`★` / `Ctrl+D`), drive buttons (`C:`, `D:`, …), free disk space (`💾`), and a bottom function bar (`F3`–`F8`, `Alt+F5 ZIP`, `Alt+F7 Search`, `Alt+F9 Unpack`, `Tab`).
-  * TC keyboard navigation (`Up`/`Down`, `Space`/`Insert` toggle & step, `Enter` open, `Backspace` up), **🎯 Mask Select** (`Ctrl+M`), right-click context menu, and automatic session persistence (`restem_session.json`).
-  * **Copy/Move with ReStem Rename Rules**, **Folder Comparison (`⇄ Compare`)**, and 1-click **⚡ Sync →** for unique/newer files.
-  * **Built-in ZIP (`Alt+F5` / `Alt+F9`)**, **Bulk File Timestamp Editor («🕒 Dates»)**, and **Async File Search (`Alt+F7`) + Feed to Pane**.
+* **Optional Dual-Pane Mode (Total Commander Style), Tabs, Lister (`F3`), Diff & File Clipboard:**
+  * Toggle **◫ Dual Pane** (`Ctrl+2`) for independent Left/Right panes with tabs (`Ctrl+T` / `Ctrl+W`), Back/Forward history (`Alt+Left` / `Alt+Right`), bookmarks (`★` / `Ctrl+D`), drive buttons (`C:`, `D:`, …), free disk space (`💾`), **`>_` Open Terminal**, and a bottom function bar (`F3`–`F8`, `⚖ Diff`, `Alt+F5 ZIP`, `Alt+F7 Search`, `Alt+F9 Unpack`, `Tab`).
+  * **Lister (`F3`) & Side-by-Side Diff (`Shift+F3`):** view files up to 2 MB with line numbers, search, `UTF-8` / `Windows-1251` encoding switch, `HEX` dump, and line-by-line text comparison.
+  * **System File Clipboard (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`)** via Windows `CF_HDROP`, `Shift+Click` range selection, `.ext` same-extension select (`Alt+=`), **📊 Sizes (`Alt+Shift+Enter`)** async folder size bars, and right-click context menu.
+  * **Folder Sync Preview + Mirror**, **Selective `.zip` / `.tar` / `.tar.gz` / `.tgz` extraction**, **Checksum Manager (`🔐 Hashes` `.sha256` / `.sfv`)**, **Dates / Attributes / MP3 ID3v2 Editor**, **Command Palette (`Ctrl+P`)**, **Folder Preset Rules**, and **Background Tasks & Operation Log**.
 
-* **Smart Tags, Extended EXIF, Video MediaInfo, Audio Tags & Documents:**
-  * Dynamically insert metadata variables into Prefix, Suffix, Index Insertion, Replacement, and Subfolder Organize templates:
+* **Smart Tags (Fallback + Modifiers), EXIF GPS, Video MediaInfo, Audio, Series & Release Cleanup:**
+  * Supports fallback chains `{exif_date|media_date|date}` and modifiers (`{date:%Y-%m}`, `{season:02}`, `:upper`, `:lower`, `:title`, `:san`) in Prefix, Suffix, Index Insertion, Replacement, and Subfolder Organize templates:
     * `{date}`, `{year}`, `{month}`, `{day}`, `{parent}`, `{size}`, `{crc32}`, `{sha256_8}`, `{rand4}`, `{uuid8}` — file timestamps, parent directory, compact size (`15MB`), lazy CRC32 / SHA-256 checksums, and deterministic short IDs.
+    * **Series & Release Cleanup:** `{season}`, `{episode}`, `{s_ep}` (`S01E05`), strip `(...)`/`[...]`, clean torrent/release tags (`1080p`, `WEB-DL`, `x264`…), and swap parts around delimiter (` - `).
     * **Documents (`PDF`, `DOCX`, `TXT`, `MD`):** `{doc_title}`, `{doc_author}`, `{pages}`.
-    * **Photo EXIF (`JPEG`, `HEIC`, `WebP`, `PNG`, `TIFF`, `DNG`, `CR2`, `NEF`, `ARW`):** `{exif_date}`, `{exif_time}`, `{camera}`, `{lens}`, `{iso}`, `{aperture}`, `{shutter}`, `{w}x{h}`, `{w}`, `{h}`.
+    * **Photo EXIF (`JPEG`, `HEIC`, `WebP`, `PNG`, `TIFF`, `DNG`, `CR2`, `NEF`, `ARW`):** `{exif_date}`, `{exif_time}`, `{camera}`, `{lens}`, `{iso}`, `{aperture}`, `{shutter}`, `{w}x{h}`, `{w}`, `{h}`, plus GPS `{gps}`, `{lat}`, `{lon}`, `{city}`, `{country}`.
     * **Video MediaInfo Tags** (built-in portable parser for `MP4`, `M4V`, `MOV`, `3GP`, `MKV`, `WebM`, `AVI`, `FLV` + `MediaInfo CLI` / `ffprobe` fallback for `TS`, `M2TS`, `WMV`, `MPG`, `VOB`, `OGV`): `{res}`, `{vcodec}`, `{acodec}`, `{ach}`, `{fps}`, `{duration}`, `{bitrate}`, `{hdr}`, `{media_date}`.
     * **Audio Tags (`MP3` ID3v1/v2, `FLAC`, `OGG`, `Opus`, `M4A`, `WAV`):** `{artist}`, `{album}`, `{title}`, `{track}`, `{audio_year}`, `{genre}`, `{audio_bitrate}`, `{sample_rate}`.
 * **Sidecar Sync, Subfolder Organize & Inline Row Editing:**
@@ -217,6 +223,10 @@
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl + P` / `Ctrl + K` | Open Command Palette |
+| `Ctrl + C` / `Ctrl + X` / `Ctrl + V` | System file clipboard (copy/cut/paste with Windows Explorer) |
+| `Alt + Shift + Enter` / `Alt + =` | Calculate folder sizes / Select same extension |
+| `F3` / `Shift + F3` | Lister viewer (Text/HEX) / Side-by-Side Diff (2 files) |
 | `Ctrl + 2` | Toggle Dual-Pane mode (Total Commander style) |
 | `Ctrl + T` / `Ctrl + W` | New tab / Close active tab |
 | `Ctrl + D` / `Ctrl + M` | Toggle bookmark / Select or deselect by wildcard mask |
@@ -236,10 +246,10 @@
 
 ### 🚀 Download & Usage
 
-1. Download [**`restem_1.7.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.7.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
-2. Run `restem_1.7.0.exe` — no installation or runtime required.
+1. Download [**`restem_1.8.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.8.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
+2. Run `restem_1.8.0.exe` — no installation or runtime required.
 3. Click **📁 Folder...** (`Ctrl+O`), drag and drop a folder into the window, or open any folder via the Windows Explorer context menu.
-4. For headless script automation, use CLI flags: `restem_1.7.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
+4. For headless script automation, use CLI flags: `restem_1.8.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
 
 ---
 

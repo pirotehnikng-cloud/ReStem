@@ -105,6 +105,7 @@ pub struct ReplaceStep {
 pub enum RuleStage {
     Trim,
     FindReplace,
+    CleanAndSwap,
     InsertAtPos,
     PrefixSuffix,
     Translit,
@@ -118,6 +119,9 @@ impl RuleStage {
         match self {
             RuleStage::Trim => lang.tr("Обрезка краёв", "Trim edges"),
             RuleStage::FindReplace => lang.tr("Поиск и замена", "Find & Replace"),
+            RuleStage::CleanAndSwap => {
+                lang.tr("Релизы / Скобки / Обмен", "Clean Releases / Brackets / Swap")
+            }
             RuleStage::InsertAtPos => lang.tr("Вставка по позиции", "Insert at index"),
             RuleStage::PrefixSuffix => lang.tr("Префикс и Суффикс", "Prefix & Suffix"),
             RuleStage::Translit => lang.tr("Транслитерация", "Transliteration"),
@@ -132,6 +136,7 @@ pub fn default_rule_order() -> Vec<RuleStage> {
     vec![
         RuleStage::Trim,
         RuleStage::FindReplace,
+        RuleStage::CleanAndSwap,
         RuleStage::InsertAtPos,
         RuleStage::PrefixSuffix,
         RuleStage::Translit,
@@ -256,6 +261,12 @@ pub struct FullPreset {
     pub organize_enabled: bool,
     #[serde(default)]
     pub organize_template: String,
+    #[serde(default)]
+    pub strip_brackets: bool,
+    #[serde(default)]
+    pub clean_release_tags: bool,
+    #[serde(default)]
+    pub swap_delimiter: String,
 }
 
 impl Default for FullPreset {
@@ -296,6 +307,9 @@ impl Default for FullPreset {
             sync_sidecars: false,
             organize_enabled: false,
             organize_template: String::new(),
+            strip_brackets: false,
+            clean_release_tags: false,
+            swap_delimiter: String::new(),
         }
     }
 }
@@ -399,6 +413,9 @@ pub struct RenameConfig {
     pub sync_sidecars: bool,
     pub organize_enabled: bool,
     pub organize_template: String,
+    pub strip_brackets: bool,
+    pub clean_release_tags: bool,
+    pub swap_delimiter: String,
 }
 
 impl From<&FullPreset> for RenameConfig {
@@ -454,6 +471,9 @@ impl From<&FullPreset> for RenameConfig {
             sync_sidecars: p.sync_sidecars,
             organize_enabled: p.organize_enabled,
             organize_template: p.organize_template.clone(),
+            strip_brackets: p.strip_brackets,
+            clean_release_tags: p.clean_release_tags,
+            swap_delimiter: p.swap_delimiter.clone(),
         }
     }
 }
@@ -661,209 +681,364 @@ pub fn sanitize_stem(input: &str) -> String {
     cleaned.trim().trim_end_matches('.').trim().to_string()
 }
 
-pub fn expand_smart_tags(template: &str, entry: &FsEntry, hash_cache: &mut HashCache) -> String {
-    if !template.contains('{') {
-        return template.to_string();
+pub fn parse_series_info(stem: &str) -> Option<(u32, u32)> {
+    let bytes = stem.as_bytes();
+    let n = bytes.len();
+    // Pattern 1: S01E05, s1.e5, S01 E05, S01_E05, S01-E05
+    for i in 0..n {
+        if bytes[i].eq_ignore_ascii_case(&b's') {
+            if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+                continue;
+            }
+            let mut j = i + 1;
+            let s_start = j;
+            while j < n && bytes[j].is_ascii_digit() && j - s_start < 3 {
+                j += 1;
+            }
+            if j == s_start {
+                continue;
+            }
+            let season: u32 = stem[s_start..j].parse().ok()?;
+            while j < n && matches!(bytes[j], b' ' | b'.' | b'_' | b'-') {
+                j += 1;
+            }
+            if j < n && bytes[j].eq_ignore_ascii_case(&b'e') {
+                j += 1;
+                let e_start = j;
+                while j < n && bytes[j].is_ascii_digit() && j - e_start < 4 {
+                    j += 1;
+                }
+                if j > e_start && (j == n || !bytes[j].is_ascii_alphanumeric()) {
+                    let ep: u32 = stem[e_start..j].parse().ok()?;
+                    return Some((season, ep));
+                }
+            }
+        }
     }
+    // Pattern 2: 1x05 or 01x05
+    for i in 0..n {
+        if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let mut j = i;
+            while j < n && bytes[j].is_ascii_digit() && j - i < 3 {
+                j += 1;
+            }
+            if j < n && bytes[j].eq_ignore_ascii_case(&b'x') {
+                let season: u32 = stem[i..j].parse().ok()?;
+                j += 1;
+                let e_start = j;
+                while j < n && bytes[j].is_ascii_digit() && j - e_start < 4 {
+                    j += 1;
+                }
+                if j > e_start && (j == n || !bytes[j].is_ascii_alphanumeric()) {
+                    let ep: u32 = stem[e_start..j].parse().ok()?;
+                    if season <= 50 && ep <= 999 {
+                        return Some((season, ep));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn strip_bracket_blocks(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut round_depth = 0usize;
+    let mut square_depth = 0usize;
+    for ch in input.chars() {
+        match ch {
+            '(' => round_depth += 1,
+            ')' if round_depth > 0 => round_depth -= 1,
+            '[' => square_depth += 1,
+            ']' if square_depth > 0 => square_depth -= 1,
+            _ if round_depth == 0 && square_depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn clean_release_stem(input: &str) -> String {
+    let normalized: String = input
+        .chars()
+        .map(|ch| if ch == '.' || ch == '_' { ' ' } else { ch })
+        .collect();
+
+    const JUNK_TOKENS: &[&str] = &[
+        "1080p", "2160p", "720p", "480p", "360p", "4k", "8k", "uhd", "fhd", "hd",
+        "web-dl", "webdl", "webrip", "web-rip", "web", "bdrip", "bd-rip", "bluray",
+        "blu-ray", "brrip", "hdrip", "dvdrip", "hdtv", "hdcam", "camrip", "ts", "telesync",
+        "x264", "x265", "h264", "h265", "hevc", "av1", "xvid", "divx", "mpeg4",
+        "aac", "ac3", "eac3", "dts", "dtshd", "dts-hd", "truehd", "flac", "mp3", "opus",
+        "dd5", "ddp5", "5.1", "7.1", "2.0", "10bit", "8bit", "hdr", "hdr10", "hdr10plus",
+        "dv", "dolby", "vision", "atmos", "repack", "proper", "extended", "unrated",
+        "remastered", "internal", "sub", "subs", "dub", "multi", "rus", "eng",
+        "lostfilm", "kubik", "hdrezka", "newstudio", "baibako", "alexfilm", "coldfilm",
+        "rutor", "nnmclub", "kinozal", "tfile",
+    ];
+
+    let mut kept = Vec::new();
+    for tok in normalized.split_whitespace() {
+        let low = tok
+            .trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
+            .to_ascii_lowercase();
+        if !low.is_empty() && JUNK_TOKENS.contains(&low.as_str()) {
+            continue;
+        }
+        kept.push(tok);
+    }
+
+    kept.join(" ")
+        .trim_matches(|c: char| c == ' ' || c == '-' || c == '.')
+        .to_string()
+}
+
+pub fn swap_parts_by_delimiter(input: &str, delim: &str) -> String {
+    if delim.is_empty() {
+        return input.to_string();
+    }
+    if let Some((left, right)) = input.split_once(delim) {
+        let l = left.trim();
+        let r = right.trim();
+        if !l.is_empty() && !r.is_empty() {
+            return format!("{}{}{}", r, delim, l);
+        }
+    }
+    input.to_string()
+}
+
+fn format_date_str_with_spec(ymd: &str, spec: &str) -> String {
+    let parts: Vec<&str> = ymd.split('-').collect();
+    if parts.len() != 3 {
+        return ymd.to_string();
+    }
+    let y4 = parts[0];
+    let y2 = if y4.len() >= 2 { &y4[y4.len() - 2..] } else { y4 };
+    let m = parts[1];
+    let d = parts[2];
+    spec.replace("%Y", y4)
+        .replace("%y", y2)
+        .replace("%m", m)
+        .replace("%d", d)
+}
+
+fn apply_tag_modifier(val: String, modifier: &str) -> String {
+    if val.is_empty() || modifier.is_empty() {
+        return val;
+    }
+    if modifier.starts_with('%') {
+        return format_date_str_with_spec(&val, modifier);
+    }
+    if let Some(pad_str) = modifier.strip_prefix('0') {
+        if let Ok(width) = pad_str.parse::<usize>() {
+            let trimmed = val.trim();
+            if let Ok(num) = trimmed.parse::<u64>() {
+                return format!("{:0width$}", num, width = width.clamp(1, 12));
+            }
+        }
+    } else if let Ok(width) = modifier.parse::<usize>() {
+        if let Ok(num) = val.trim().parse::<u64>() {
+            return format!("{:0width$}", num, width = width.clamp(1, 12));
+        }
+    }
+    match modifier.to_ascii_lowercase().as_str() {
+        "upper" => val.to_uppercase(),
+        "lower" => val.to_lowercase(),
+        "san" | "sanitize" => sanitize_stem(&val),
+        "title" => val
+            .split_whitespace()
+            .map(|w| {
+                let mut c = w.chars();
+                match c.next() {
+                    None => String::new(),
+                    Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => val,
+    }
+}
+
+fn eval_single_tag(
+    raw_name: &str,
+    strict_missing: bool,
+    entry: &FsEntry,
+    hash_cache: &mut HashCache,
+) -> Option<String> {
     let (year, month, day, _, _) = decompose_timestamp(entry.modified_ts);
     let date_s = format!("{:04}-{:02}-{:02}", year, month, day);
-    let year_s = format!("{:04}", year);
-    let month_s = format!("{:02}", month);
-    let day_s = format!("{:02}", day);
-    let size_s = if entry.is_dir {
-        String::new()
-    } else {
-        hash_utils::format_size_tag(entry.size)
-    };
-
-    let (crc32_s, sha256_8_s) = if !entry.is_dir
-        && (template.contains("{crc32}") || template.contains("{sha256_8}"))
-    {
-        let cached = hash_cache.entry(entry.path.clone()).or_insert((None, None));
-        if template.contains("{crc32}") && cached.0.is_none() {
-            cached.0 = hash_utils::file_crc32_hex(&entry.path);
-        }
-        if template.contains("{sha256_8}") && cached.1.is_none() {
-            cached.1 = hash_utils::file_sha256_8(&entry.path);
-        }
-        (
-            cached.0.clone().unwrap_or_default(),
-            cached.1.clone().unwrap_or_default(),
-        )
-    } else {
-        (String::new(), String::new())
-    };
-
-    let (exif_d, exif_t, cam_s, lens_s, iso_s, aperture_s, shutter_s) =
-        if let Some(pm) = entry.photo_meta.as_ref() {
-            (
-                pm.exif_date.as_deref().unwrap_or(&date_s).to_string(),
-                pm.exif_time.clone().unwrap_or_default(),
-                pm.camera.clone().unwrap_or_default(),
-                pm.lens.clone().unwrap_or_default(),
-                pm.iso_tag().unwrap_or_default(),
-                pm.aperture_tag().unwrap_or_default(),
-                pm.shutter_tag().unwrap_or_default(),
-            )
-        } else {
-            (
-                date_s.clone(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-            )
-        };
-
     let dims = entry
         .photo_meta
         .as_ref()
         .and_then(|p| p.dimensions())
         .or_else(|| entry.video_info.as_ref().and_then(|v| v.dimensions()));
-    let (w_s, h_s, wxh_s) = if let Some((w, h)) = dims {
-        (w.to_string(), h.to_string(), format!("{}x{}", w, h))
-    } else {
-        (String::new(), String::new(), String::new())
-    };
 
-    let (
-        res_s,
-        vcodec_s,
-        acodec_s,
-        ach_s,
-        fps_s,
-        vid_dur_s,
-        bitrate_s,
-        hdr_s,
-        media_date_s,
-    ) = if let Some(v) = entry.video_info.as_ref() {
-        (
-            v.resolution_label().unwrap_or_default(),
-            v.video_codec.clone().unwrap_or_default(),
-            v.audio_codec.clone().unwrap_or_default(),
-            v.audio_channels_tag().unwrap_or_default(),
-            v.fps_tag().unwrap_or_default(),
-            v.duration_tag().unwrap_or_default(),
-            v.bitrate_tag().unwrap_or_default(),
-            v.hdr.clone().unwrap_or_default(),
-            v.recorded_date.as_deref().unwrap_or(&date_s).to_string(),
-        )
-    } else {
-        (
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            date_s.clone(),
-        )
+    let val: String = match raw_name {
+        "date" => date_s,
+        "year" => format!("{:04}", year),
+        "month" => format!("{:02}", month),
+        "day" => format!("{:02}", day),
+        "parent" => entry.parent_name.clone(),
+        "size" => {
+            if entry.is_dir {
+                String::new()
+            } else {
+                hash_utils::format_size_tag(entry.size)
+            }
+        }
+        "crc32" => {
+            if entry.is_dir {
+                String::new()
+            } else {
+                let cached = hash_cache.entry(entry.path.clone()).or_insert((None, None));
+                if cached.0.is_none() {
+                    cached.0 = hash_utils::file_crc32_hex(&entry.path);
+                }
+                cached.0.clone().unwrap_or_default()
+            }
+        }
+        "sha256_8" => {
+            if entry.is_dir {
+                String::new()
+            } else {
+                let cached = hash_cache.entry(entry.path.clone()).or_insert((None, None));
+                if cached.1.is_none() {
+                    cached.1 = hash_utils::file_sha256_8(&entry.path);
+                }
+                cached.1.clone().unwrap_or_default()
+            }
+        }
+        "rand4" => stable_id_hex(&entry.path, entry.size, entry.modified_ts)[..4].to_string(),
+        "uuid8" => stable_id_hex(&entry.path, entry.size, entry.modified_ts)[..8].to_string(),
+        "doc_title" => entry.doc_meta.as_ref().and_then(|d| d.title.clone()).unwrap_or_default(),
+        "doc_author" => entry.doc_meta.as_ref().and_then(|d| d.author.clone()).unwrap_or_default(),
+        "pages" => entry.doc_meta.as_ref().and_then(|d| d.pages).map(|p| p.to_string()).unwrap_or_default(),
+        "exif_date" => {
+            let ex = entry.photo_meta.as_ref().and_then(|p| p.exif_date.clone());
+            if strict_missing {
+                ex.unwrap_or_default()
+            } else {
+                ex.unwrap_or(date_s)
+            }
+        }
+        "exif_time" => entry.photo_meta.as_ref().and_then(|p| p.exif_time.clone()).unwrap_or_default(),
+        "camera" => entry.photo_meta.as_ref().and_then(|p| p.camera.clone()).unwrap_or_default(),
+        "lens" => entry.photo_meta.as_ref().and_then(|p| p.lens.clone()).unwrap_or_default(),
+        "iso" => entry.photo_meta.as_ref().and_then(|p| p.iso_tag()).unwrap_or_default(),
+        "aperture" => entry.photo_meta.as_ref().and_then(|p| p.aperture_tag()).unwrap_or_default(),
+        "shutter" => entry.photo_meta.as_ref().and_then(|p| p.shutter_tag()).unwrap_or_default(),
+        "gps" => entry.photo_meta.as_ref().and_then(|p| p.gps_tag()).unwrap_or_default(),
+        "lat" => entry.photo_meta.as_ref().and_then(|p| p.lat_tag()).unwrap_or_default(),
+        "lon" => entry.photo_meta.as_ref().and_then(|p| p.lon_tag()).unwrap_or_default(),
+        "city" => entry.photo_meta.as_ref().and_then(|p| p.city_tag()).unwrap_or_default(),
+        "country" => entry.photo_meta.as_ref().and_then(|p| p.country_tag()).unwrap_or_default(),
+        "w" => dims.map(|(w, _)| w.to_string()).unwrap_or_default(),
+        "h" => dims.map(|(_, h)| h.to_string()).unwrap_or_default(),
+        "res" => entry.video_info.as_ref().and_then(|v| v.resolution_label()).unwrap_or_default(),
+        "vcodec" => entry.video_info.as_ref().and_then(|v| v.video_codec.clone()).unwrap_or_default(),
+        "acodec" => entry.video_info.as_ref().and_then(|v| v.audio_codec.clone()).unwrap_or_default(),
+        "ach" => entry.video_info.as_ref().and_then(|v| v.audio_channels_tag()).unwrap_or_default(),
+        "fps" => entry.video_info.as_ref().and_then(|v| v.fps_tag()).unwrap_or_default(),
+        "duration" => entry
+            .video_info
+            .as_ref()
+            .and_then(|v| v.duration_tag())
+            .or_else(|| entry.audio_info.as_ref().and_then(|a| a.duration_tag()))
+            .unwrap_or_default(),
+        "bitrate" => entry.video_info.as_ref().and_then(|v| v.bitrate_tag()).unwrap_or_default(),
+        "hdr" => entry.video_info.as_ref().and_then(|v| v.hdr.clone()).unwrap_or_default(),
+        "media_date" => {
+            let md = entry.video_info.as_ref().and_then(|v| v.recorded_date.clone());
+            if strict_missing {
+                md.unwrap_or_default()
+            } else {
+                md.unwrap_or(date_s)
+            }
+        }
+        "artist" => entry.audio_info.as_ref().and_then(|a| a.artist.clone()).unwrap_or_default(),
+        "album" => entry.audio_info.as_ref().and_then(|a| a.album.clone()).unwrap_or_default(),
+        "title" => entry.audio_info.as_ref().and_then(|a| a.title.clone()).unwrap_or_default(),
+        "track" => entry.audio_info.as_ref().and_then(|a| a.track_tag()).unwrap_or_default(),
+        "audio_year" => entry.audio_info.as_ref().and_then(|a| a.year.clone()).unwrap_or_default(),
+        "genre" => entry.audio_info.as_ref().and_then(|a| a.genre.clone()).unwrap_or_default(),
+        "audio_bitrate" => entry.audio_info.as_ref().and_then(|a| a.bitrate_tag()).unwrap_or_default(),
+        "sample_rate" => entry.audio_info.as_ref().and_then(|a| a.sample_rate_tag()).unwrap_or_default(),
+        "season" => {
+            let (stem, _) = split_stem_and_ext(&entry.name, entry.is_dir);
+            parse_series_info(&stem).map(|(s, _)| format!("{:02}", s)).unwrap_or_default()
+        }
+        "episode" => {
+            let (stem, _) = split_stem_and_ext(&entry.name, entry.is_dir);
+            parse_series_info(&stem).map(|(_, e)| format!("{:02}", e)).unwrap_or_default()
+        }
+        "s_ep" => {
+            let (stem, _) = split_stem_and_ext(&entry.name, entry.is_dir);
+            parse_series_info(&stem)
+                .map(|(s, e)| format!("S{:02}E{:02}", s, e))
+                .unwrap_or_default()
+        }
+        _ => return None,
     };
+    Some(val)
+}
 
-    let (
-        artist_s,
-        album_s,
-        title_s,
-        track_s,
-        audio_year_s,
-        genre_s,
-        audio_br_s,
-        sample_rate_s,
-        aud_dur_s,
-    ) = if let Some(a) = entry.audio_info.as_ref() {
-        (
-            a.artist.clone().unwrap_or_default(),
-            a.album.clone().unwrap_or_default(),
-            a.title.clone().unwrap_or_default(),
-            a.track_tag().unwrap_or_default(),
-            a.year.clone().unwrap_or_default(),
-            a.genre.clone().unwrap_or_default(),
-            a.bitrate_tag().unwrap_or_default(),
-            a.sample_rate_tag().unwrap_or_default(),
-            a.duration_tag().unwrap_or_default(),
-        )
+fn eval_tag_expression(expr: &str, entry: &FsEntry, hash_cache: &mut HashCache) -> Option<String> {
+    let has_fallback = expr.contains('|');
+    let branches: Vec<&str> = expr.split('|').collect();
+    let mut recognized_any = false;
+
+    for (bi, branch) in branches.iter().enumerate() {
+        let (tag_name, modifier) = match branch.split_once(':') {
+            Some((t, m)) => (t.trim(), m.trim()),
+            None => (branch.trim(), ""),
+        };
+        let is_last = bi + 1 == branches.len();
+        let strict_missing = has_fallback && !is_last;
+
+        if let Some(raw_val) = eval_single_tag(tag_name, strict_missing, entry, hash_cache) {
+            recognized_any = true;
+            if !raw_val.is_empty() {
+                return Some(apply_tag_modifier(raw_val, modifier));
+            }
+        }
+    }
+
+    if recognized_any {
+        Some(String::new())
     } else {
-        (
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-        )
-    };
+        None
+    }
+}
 
-    let dur_s = if !vid_dur_s.is_empty() {
-        vid_dur_s
-    } else {
-        aud_dur_s
-    };
+pub fn expand_smart_tags(template: &str, entry: &FsEntry, hash_cache: &mut HashCache) -> String {
+    if !template.contains('{') {
+        return template.to_string();
+    }
 
-    let (doc_title_s, doc_author_s, doc_pages_s) = if let Some(dm) = entry.doc_meta.as_ref() {
-        (
-            dm.title.clone().unwrap_or_default(),
-            dm.author.clone().unwrap_or_default(),
-            dm.pages.map(|p| p.to_string()).unwrap_or_default(),
-        )
-    } else {
-        (String::new(), String::new(), String::new())
-    };
-
-    let (rand4_s, uuid8_s) = if template.contains("{rand4}") || template.contains("{uuid8}") {
-        let hex = stable_id_hex(&entry.path, entry.size, entry.modified_ts);
-        (hex[..4].to_string(), hex[..8].to_string())
-    } else {
-        (String::new(), String::new())
-    };
-
-    template
-        .replace("{date}", &date_s)
-        .replace("{year}", &year_s)
-        .replace("{month}", &month_s)
-        .replace("{day}", &day_s)
-        .replace("{parent}", &entry.parent_name)
-        .replace("{size}", &size_s)
-        .replace("{crc32}", &crc32_s)
-        .replace("{sha256_8}", &sha256_8_s)
-        .replace("{rand4}", &rand4_s)
-        .replace("{uuid8}", &uuid8_s)
-        .replace("{doc_title}", &doc_title_s)
-        .replace("{doc_author}", &doc_author_s)
-        .replace("{pages}", &doc_pages_s)
-        .replace("{exif_date}", &exif_d)
-        .replace("{exif_time}", &exif_t)
-        .replace("{camera}", &cam_s)
-        .replace("{lens}", &lens_s)
-        .replace("{iso}", &iso_s)
-        .replace("{aperture}", &aperture_s)
-        .replace("{shutter}", &shutter_s)
-        .replace("{w}x{h}", &wxh_s)
-        .replace("{w}", &w_s)
-        .replace("{h}", &h_s)
-        .replace("{res}", &res_s)
-        .replace("{vcodec}", &vcodec_s)
-        .replace("{acodec}", &acodec_s)
-        .replace("{ach}", &ach_s)
-        .replace("{fps}", &fps_s)
-        .replace("{duration}", &dur_s)
-        .replace("{bitrate}", &bitrate_s)
-        .replace("{hdr}", &hdr_s)
-        .replace("{media_date}", &media_date_s)
-        .replace("{artist}", &artist_s)
-        .replace("{album}", &album_s)
-        .replace("{title}", &title_s)
-        .replace("{track}", &track_s)
-        .replace("{audio_year}", &audio_year_s)
-        .replace("{genre}", &genre_s)
-        .replace("{audio_bitrate}", &audio_br_s)
-        .replace("{sample_rate}", &sample_rate_s)
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open_idx) = rest.find('{') {
+        out.push_str(&rest[..open_idx]);
+        let after_open = &rest[open_idx + 1..];
+        if let Some(close_idx) = after_open.find('}') {
+            let expr = &after_open[..close_idx];
+            if let Some(resolved) = eval_tag_expression(expr, entry, hash_cache) {
+                out.push_str(&resolved);
+            } else {
+                out.push('{');
+                out.push_str(expr);
+                out.push('}');
+            }
+            rest = &after_open[close_idx + 1..];
+        } else {
+            out.push_str(&rest[open_idx..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn is_windows_reserved_stem(name: &str) -> bool {
@@ -1051,6 +1226,17 @@ pub fn compute_new_name(
                         entry,
                         hash_cache,
                     );
+                }
+            }
+            RuleStage::CleanAndSwap => {
+                if cfg.strip_brackets {
+                    stem = strip_bracket_blocks(&stem);
+                }
+                if cfg.clean_release_tags {
+                    stem = clean_release_stem(&stem);
+                }
+                if !cfg.swap_delimiter.is_empty() {
+                    stem = swap_parts_by_delimiter(&stem, &cfg.swap_delimiter);
                 }
             }
             RuleStage::InsertAtPos => {
@@ -1784,6 +1970,41 @@ pub fn save_presets_json(presets: &[FullPreset]) {
     }
 }
 
+fn csv_escape(s: &str) -> String {
+    if s.contains(';') || s.contains('"') || s.contains('\n') || s.contains('\r') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn export_preview_csv(rows: &[PreviewRow]) -> String {
+    let mut out = String::from("\u{FEFF}old_name;new_name;rel_dir;included;changed;old_path;target_path\r\n");
+    for r in rows {
+        out.push_str(&format!(
+            "{};{};{};{};{};{};{}\r\n",
+            csv_escape(&r.old_name),
+            csv_escape(&r.new_name),
+            csv_escape(&r.rel_parent),
+            r.included,
+            r.changed,
+            csv_escape(&r.old_path.display().to_string()),
+            csv_escape(&r.target_path.display().to_string()),
+        ));
+    }
+    out
+}
+
+pub fn export_preview_txt(rows: &[PreviewRow]) -> String {
+    let mut out = String::new();
+    for r in rows {
+        if r.included {
+            out.push_str(&format!("{} -> {}\r\n", r.old_name, r.new_name));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1879,6 +2100,7 @@ mod tests {
             iso: Some(800),
             aperture: Some(1.8),
             shutter: Some((1, 250)),
+            ..PhotoMeta::default()
         });
 
         let mut cache = HashCache::new();
@@ -2041,5 +2263,38 @@ mod tests {
         assert!(res.starts_with("Annual_Alice_18p_"));
         let id = stable_id_hex(&e.path, e.size, e.modified_ts);
         assert!(res.ends_with(&format!("{}_{}", &id[..4], &id[..8])));
+    }
+
+    #[test]
+    fn test_fallback_modifiers_series_and_release_cleanup() {
+        let mut e = sample_entry("Breaking.Bad.S02E05.1080p.WEB-DL.x264.mkv", "mkv");
+        e.photo_meta = Some(PhotoMeta {
+            gps_lat: Some(55.7558),
+            gps_lon: Some(37.6173),
+            ..PhotoMeta::default()
+        });
+        let mut cache = HashCache::new();
+
+        // Fallback chain + date format + upper modifier + GPS city + series tags
+        let out = expand_smart_tags(
+            "{exif_date|media_date|date:%Y-%m}_{city:upper}_{s_ep}_{season:03}_{episode}",
+            &e,
+            &mut cache,
+        );
+        assert_eq!(out, "2026-11_MOSCOW_S02E05_002_05");
+
+        assert_eq!(parse_series_info("Show.1x09.720p"), Some((1, 9)));
+        assert_eq!(
+            clean_release_stem("Inception.2010.1080p.BluRay.x264.DTS-HD"),
+            "Inception 2010"
+        );
+        assert_eq!(
+            strip_bracket_blocks("Song Name [2024] (Official)"),
+            "Song Name"
+        );
+        assert_eq!(
+            swap_parts_by_delimiter("Artist - Track Name", " - "),
+            "Track Name - Artist"
+        );
     }
 }

@@ -170,15 +170,9 @@ mod tests {
             size: 4,
             modified_ts: 1_700_000_000,
             photo_meta: Some(PhotoMeta {
-                width: None,
-                height: None,
                 exif_date: Some("2025-05-01".to_string()),
                 exif_time: Some("08-30-00".to_string()),
-                camera: None,
-                lens: None,
-                iso: None,
-                aperture: None,
-                shutter: None,
+                ..PhotoMeta::default()
             }),
             video_info: None,
             audio_info: None,

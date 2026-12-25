@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1082,6 +1082,134 @@ pub fn parse_wav_reader<R: Read + Seek>(reader: &mut R, file_size_hint: u64) -> 
     info
 }
 
+fn encode_id3_synchsafe(sz: u32) -> [u8; 4] {
+    [
+        ((sz >> 21) & 0x7F) as u8,
+        ((sz >> 14) & 0x7F) as u8,
+        ((sz >> 7) & 0x7F) as u8,
+        (sz & 0x7F) as u8,
+    ]
+}
+
+fn build_id3v23_text_frame(id: &[u8; 4], text: &str) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(3 + text.len() * 2);
+    payload.push(0x01); // UTF-16 with BOM
+    payload.extend_from_slice(&[0xFF, 0xFE]);
+    for u in text.encode_utf16() {
+        payload.extend_from_slice(&u.to_le_bytes());
+    }
+    let mut frame = Vec::with_capacity(10 + payload.len());
+    frame.extend_from_slice(id);
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&payload);
+    frame
+}
+
+pub fn write_mp3_id3v23(
+    path: &Path,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+    year: Option<&str>,
+    track: Option<&str>,
+    genre: Option<&str>,
+) -> Result<(), String> {
+    let mut file = File::open(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let (existing_info, existing_cover) = parse_mp3_reader(&mut file, file_len, true);
+
+    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    let mut hdr = [0u8; 10];
+    let audio_offset: u64 = if file.read_exact(&mut hdr).is_ok() && &hdr[0..3] == b"ID3" {
+        let tag_sz = decode_synchsafe(&hdr[6..10]) as u64;
+        let footer = if (hdr[5] & 0x10) != 0 { 10u64 } else { 0u64 };
+        (10 + tag_sz + footer).min(file_len)
+    } else {
+        0
+    };
+
+    let pick = |new_val: Option<&str>, old_val: Option<String>| -> Option<String> {
+        match new_val {
+            Some(s) => {
+                let t = s.trim();
+                if t.is_empty() { None } else { Some(t.to_string()) }
+            }
+            None => old_val,
+        }
+    };
+
+    let f_title = pick(title, existing_info.title);
+    let f_artist = pick(artist, existing_info.artist);
+    let f_album = pick(album, existing_info.album);
+    let f_year = pick(year, existing_info.year);
+    let f_track = pick(track, existing_info.track.map(|n| n.to_string()));
+    let f_genre = pick(genre, existing_info.genre);
+
+    let mut frames = Vec::new();
+    if let Some(v) = f_title {
+        frames.extend_from_slice(&build_id3v23_text_frame(b"TIT2", &v));
+    }
+    if let Some(v) = f_artist {
+        frames.extend_from_slice(&build_id3v23_text_frame(b"TPE1", &v));
+    }
+    if let Some(v) = f_album {
+        frames.extend_from_slice(&build_id3v23_text_frame(b"TALB", &v));
+    }
+    if let Some(v) = f_year {
+        frames.extend_from_slice(&build_id3v23_text_frame(b"TYER", &v));
+    }
+    if let Some(v) = f_track {
+        frames.extend_from_slice(&build_id3v23_text_frame(b"TRCK", &v));
+    }
+    if let Some(v) = f_genre {
+        frames.extend_from_slice(&build_id3v23_text_frame(b"TCON", &v));
+    }
+    if let Some(cover_bytes) = existing_cover {
+        let mime = if cover_bytes.starts_with(b"\x89PNG") {
+            b"image/png\0".as_slice()
+        } else {
+            b"image/jpeg\0".as_slice()
+        };
+        let mut apic = Vec::with_capacity(mime.len() + 3 + cover_bytes.len());
+        apic.push(0x00); // ISO-8859-1
+        apic.extend_from_slice(mime);
+        apic.push(0x03); // Front cover
+        apic.push(0x00); // Empty desc
+        apic.extend_from_slice(&cover_bytes);
+        frames.extend_from_slice(b"APIC");
+        frames.extend_from_slice(&(apic.len() as u32).to_be_bytes());
+        frames.extend_from_slice(&[0, 0]);
+        frames.extend_from_slice(&apic);
+    }
+
+    let tmp_path = path.with_extension("mp3.restem_tmp");
+    {
+        let mut out = File::create(&tmp_path).map_err(|e| format!("{}: {}", tmp_path.display(), e))?;
+        if !frames.is_empty() {
+            out.write_all(b"ID3\x03\x00\x00").map_err(|e| e.to_string())?;
+            out.write_all(&encode_id3_synchsafe(frames.len() as u32))
+                .map_err(|e| e.to_string())?;
+            out.write_all(&frames).map_err(|e| e.to_string())?;
+        }
+        file.seek(SeekFrom::Start(audio_offset))
+            .map_err(|e| e.to_string())?;
+        io::copy(&mut file, &mut out).map_err(|e| e.to_string())?;
+        out.flush().map_err(|e| e.to_string())?;
+    }
+    drop(file);
+
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        if std::fs::copy(&tmp_path, path).is_ok() {
+            let _ = std::fs::remove_file(&tmp_path);
+        } else {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("{}: {}", path.display(), e));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1227,5 +1355,37 @@ mod tests {
         assert_eq!(info.artist.as_deref(), Some("Echo"));
         assert_eq!(info.track, Some(5));
         assert!((info.duration_secs.unwrap() - 95.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_write_mp3_id3v23_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("restem_id3w_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mp3_path = dir.join("track.mp3");
+        let mut raw = vec![0xFF, 0xFB, 0xE0, 0x00];
+        raw.extend_from_slice(&[0u8; 2048]);
+        std::fs::write(&mp3_path, &raw).unwrap();
+
+        write_mp3_id3v23(
+            &mp3_path,
+            Some("Midnight"),
+            Some("Synth Artist"),
+            Some("Neon"),
+            Some("2026"),
+            Some("04"),
+            Some("Electronic"),
+        )
+        .unwrap();
+
+        let info = extract_audio_info(&mp3_path, std::fs::metadata(&mp3_path).unwrap().len()).unwrap();
+        assert_eq!(info.title.as_deref(), Some("Midnight"));
+        assert_eq!(info.artist.as_deref(), Some("Synth Artist"));
+        assert_eq!(info.album.as_deref(), Some("Neon"));
+        assert_eq!(info.year.as_deref(), Some("2026"));
+        assert_eq!(info.track, Some(4));
+        assert_eq!(info.genre.as_deref(), Some("Electronic"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
