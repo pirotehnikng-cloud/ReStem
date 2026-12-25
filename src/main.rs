@@ -4075,6 +4075,7 @@ impl eframe::App for ReStemApp {
         let mut trigger_reset = false;
         let mut inspect_target: Option<PathBuf> = None;
         let mut open_sys_target: Option<PathBuf> = None;
+        let mut open_lister_target: Option<PathBuf> = None;
         let mut single_trash_target: Option<PathBuf> = None;
         let mut settings_dirty = false;
         let mut trigger_update_check_now = false;
@@ -7866,7 +7867,7 @@ impl eframe::App for ReStemApp {
                                         if sel_path.is_file()
                                             && ui.button(lang.tr("👁 Lister (F3)", "👁 Lister (F3)")).clicked()
                                         {
-                                            self.open_lister_on(sel_path.clone());
+                                            open_lister_target = Some(sel_path.clone());
                                         }
                                         if ui
                                             .button(lang.tr("🗑 В Корзину", "🗑 Trash"))
@@ -9071,6 +9072,9 @@ impl eframe::App for ReStemApp {
             }
             if let Some(target) = single_trash_target.take() {
                 self.delete_paths_to_trash(vec![target], ctx);
+            }
+            if let Some(lt) = open_lister_target.take() {
+                self.open_lister_on(lt);
             }
             if let Some((pane_idx, folder)) = navigate_to.take() {
                 self.open_dir_in_pane(pane_idx, folder, ctx);
