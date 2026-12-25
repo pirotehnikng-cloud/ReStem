@@ -5357,6 +5357,13 @@ impl eframe::App for ReStemApp {
             let mut open = true;
             let mut add_rule_now = false;
             let mut remove_rule_idx: Option<usize> = None;
+            let cur_dir_opt = self.active().current_dir.clone();
+            let preset_titles: Vec<String> = self.user_presets.iter().map(|p| p.title.clone()).collect();
+            let selected_preset_lbl = if self.new_rule_preset.is_empty() {
+                lang.tr("Выберите пресет...", "Select preset...").to_string()
+            } else {
+                self.new_rule_preset.clone()
+            };
 
             egui::Window::new(lang.tr("📁 Автопресеты для папок", "📁 Folder Preset Rules"))
                 .collapsible(false)
@@ -5379,7 +5386,7 @@ impl eframe::App for ReStemApp {
                                     .hint_text("Downloads")
                                     .desired_width(220.0),
                             );
-                            if let Some(cur) = &self.active().current_dir {
+                            if let Some(cur) = &cur_dir_opt {
                                 if ui.small_button(lang.tr("Текущая", "Current")).clicked() {
                                     self.new_rule_pattern = cur.display().to_string();
                                 }
@@ -5390,14 +5397,10 @@ impl eframe::App for ReStemApp {
                         ui.label(lang.tr("Пресет:", "Preset:"));
                         egui::ComboBox::from_id_salt("frule_preset_cb")
                             .width(220.0)
-                            .selected_text(if self.new_rule_preset.is_empty() {
-                                lang.tr("Выберите пресет...", "Select preset...")
-                            } else {
-                                &self.new_rule_preset
-                            })
+                            .selected_text(selected_preset_lbl)
                             .show_ui(ui, |ui| {
-                                for p in &self.user_presets {
-                                    ui.selectable_value(&mut self.new_rule_preset, p.title.clone(), &p.title);
+                                for title in &preset_titles {
+                                    ui.selectable_value(&mut self.new_rule_preset, title.clone(), title);
                                 }
                             });
                         ui.end_row();
@@ -5685,9 +5688,6 @@ impl eframe::App for ReStemApp {
                 }
             } else if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.cmd_palette_open = false;
-            }
-        }
-                self.time_modal_open = false;
             }
         }
 
