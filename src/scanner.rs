@@ -32,7 +32,9 @@ pub struct ScanJob {
 
 pub fn is_entry_hidden(path: &Path, meta: Option<&fs::Metadata>) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if name.starts_with('.')
+    if name.eq_ignore_ascii_case(".git")
+        || name.eq_ignore_ascii_case(".svn")
+        || name.eq_ignore_ascii_case(".hg")
         || name.eq_ignore_ascii_case("node_modules")
         || name.eq_ignore_ascii_case("$RECYCLE.BIN")
         || name.eq_ignore_ascii_case("System Volume Information")
@@ -320,5 +322,39 @@ pub fn start_background_scan(
         cancel,
         scanned: 0,
         current_name: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dot_folders_visible_while_git_hidden() {
+        let dir = std::env::temp_dir().join(format!("restem_dotdir_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".github")).unwrap();
+        fs::create_dir_all(dir.join(".gemini")).unwrap();
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        fs::write(dir.join(".env"), b"KEY=1").unwrap();
+
+        let (entries_filtered, subs_filtered) = scan_directory_sync(&dir, false, true, false);
+        let names_f: Vec<&str> = entries_filtered.iter().map(|e| e.name.as_str()).collect();
+        assert!(names_f.contains(&".github"));
+        assert!(names_f.contains(&".gemini"));
+        assert!(names_f.contains(&".env"));
+        assert!(!names_f.contains(&".git"));
+        assert!(!names_f.contains(&"node_modules"));
+        assert!(subs_filtered.iter().any(|p| p.ends_with(".github")));
+        assert!(subs_filtered.iter().any(|p| p.ends_with(".gemini")));
+        assert!(!subs_filtered.iter().any(|p| p.ends_with(".git")));
+
+        let (entries_all, _) = scan_directory_sync(&dir, false, false, false);
+        let names_all: Vec<&str> = entries_all.iter().map(|e| e.name.as_str()).collect();
+        assert!(names_all.contains(&".git"));
+        assert!(names_all.contains(&"node_modules"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

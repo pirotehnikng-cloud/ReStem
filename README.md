@@ -13,7 +13,7 @@
 
 <br>
 
-[![Скачать ReStem v1.8.0](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.8.0-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.8.0.exe)
+[![Скачать ReStem v1.8.1](https://img.shields.io/badge/⬇_Скачать_ReStem_v1.8.1-Прямая_ссылка_(.exe)-0078d4?style=for-the-badge&logo=windows&logoColor=white)](../../releases/latest/download/restem_1.8.1.exe)
 
 <br>
 
@@ -128,10 +128,10 @@
 
 ### 🚀 Скачивание и запуск
 
-1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.8.0.exe`)**](../../releases/latest/download/restem_1.8.0.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
-2. Запустите `restem_1.8.0.exe` — установка не требуется.
+1. Скачайте портативный исполняемый файл по [**прямой ссылке (`restem_1.8.1.exe`)**](../../releases/latest/download/restem_1.8.1.exe) или со страницы [**Releases**](../../releases) (история версий в [**CHANGELOG.md**](CHANGELOG.md)).
+2. Запустите `restem_1.8.1.exe` — установка не требуется.
 3. Нажмите **«📁 Папка...»** (`Ctrl+O`), перетащите каталог мышью в окно программы или откройте папку через контекстное меню Проводника Windows.
-4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.8.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
+4. Для пакетной автоматизации в скриптах доступен CLI: `restem_1.8.1.exe "C:\Media" --preset "Video" --recursive --dry-run` (добавьте `--apply` для применения).
 
 ---
 
@@ -246,10 +246,10 @@
 
 ### 🚀 Download & Usage
 
-1. Download [**`restem_1.8.0.exe` (Direct Download)**](../../releases/latest/download/restem_1.8.0.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
-2. Run `restem_1.8.0.exe` — no installation or runtime required.
+1. Download [**`restem_1.8.1.exe` (Direct Download)**](../../releases/latest/download/restem_1.8.1.exe) or visit the [**Releases**](../../releases) page (see [**CHANGELOG.md**](CHANGELOG.md) for version history).
+2. Run `restem_1.8.1.exe` — no installation or runtime required.
 3. Click **📁 Folder...** (`Ctrl+O`), drag and drop a folder into the window, or open any folder via the Windows Explorer context menu.
-4. For headless script automation, use CLI flags: `restem_1.8.0.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
+4. For headless script automation, use CLI flags: `restem_1.8.1.exe "C:\Media" --preset "Video" --recursive --dry-run` (add `--apply` to commit renames).
 
 ---
 

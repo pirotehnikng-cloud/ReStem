@@ -1,5 +1,14 @@
 # История изменений / Changelog — ReStem
 
+## [v1.8.1] — 2026-12-26
+### 🇷🇺 Исправления
+* **Отображение папок и файлов, начинающихся с точки (`.`):** исправлен фильтр `is_entry_hidden`, из-за которого скрывались все папки с точкой в начале имени (`.github`, `.gemini`, `.config`, `.vscode` и др.). Теперь по умолчанию скрываются только служебные каталоги (`.git`, `.svn`, `.hg`, `node_modules`, `$RECYCLE.BIN`, `System Volume Information`) и системные/скрытые объекты Windows, а состояние переключателя **«Скрыть .git/сист.»** сохраняется между запусками.
+
+### 🇬🇧 Fixes
+* **Dot-Prefixed Folders & Files Visibility:** fixed `is_entry_hidden` so normal dot-folders (`.github`, `.gemini`, `.config`, `.vscode`, etc.) are no longer hidden by default; only `.git`, `.svn`, `.hg`, `node_modules`, system folders, and Windows hidden/system attributes are filtered when **Hide .git/sys** is enabled (and the toggle is now persisted across sessions).
+
+---
+
 ## [v1.8.0] — 2026-12-25
 ### 🇷🇺 Что нового
 * **Прокачка Умных тегов, EXIF GPS и очистки медиаимён:**

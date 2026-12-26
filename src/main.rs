@@ -1221,6 +1221,7 @@ impl ReStemApp {
             format!("dual_pane={}", self.dual_pane),
             format!("show_left_sidebar={}", self.show_left_sidebar),
             format!("show_right_sidebar={}", self.show_right_sidebar),
+            format!("hide_system_hidden={}", self.hide_system_hidden),
         ];
         let _ = fs::write(settings_file_path(), lines.join("\n"));
         save_presets_json(&self.user_presets);
@@ -1299,6 +1300,8 @@ impl ReStemApp {
                 self.show_left_sidebar = val.trim() != "false";
             } else if let Some(val) = line.strip_prefix("show_right_sidebar=") {
                 self.show_right_sidebar = val.trim() != "false";
+            } else if let Some(val) = line.strip_prefix("hide_system_hidden=") {
+                self.hide_system_hidden = val.trim() != "false";
             } else if let Some(val) = line.strip_prefix("preset=") {
                 if self.user_presets.is_empty() {
                     let parts: Vec<&str> = val.split('\t').collect();
@@ -7094,8 +7097,13 @@ impl eframe::App for ReStemApp {
                         &mut self.hide_system_hidden,
                         lang.tr("Скрыть .git/сист.", "Hide .git/sys"),
                     )
+                    .on_hover_text(lang.tr(
+                        "Скрывать служебные папки (.git, .svn, .hg, node_modules) и скрытые/системные объекты Windows. Обычные папки с точкой (.github, .config и др.) показываются всегда.",
+                        "Hide VCS/system folders (.git, .svn, .hg, node_modules) and Windows hidden/system items. Normal dot-folders (.github, .config, etc.) remain visible.",
+                    ))
                     .changed()
                 {
+                    settings_dirty = true;
                     needs_reload = true;
                 }
 
