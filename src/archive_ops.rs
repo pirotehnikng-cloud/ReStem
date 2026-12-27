@@ -167,6 +167,178 @@ pub fn pack_to_zip_sync(
     (done_files, errors, cancelled)
 }
 
+fn write_tar_header(
+    out: &mut impl io::Write,
+    tar_name: &str,
+    size: u64,
+    mtime: u64,
+    is_dir: bool,
+) -> io::Result<()> {
+    let mut hdr = [0u8; 512];
+    let clean = tar_name.replace('\\', "/");
+    let clean = if is_dir && !clean.ends_with('/') {
+        format!("{}/", clean)
+    } else {
+        clean
+    };
+    let name_bytes = clean.as_bytes();
+    if name_bytes.len() <= 100 {
+        hdr[..name_bytes.len()].copy_from_slice(name_bytes);
+    } else if let Some(split_pos) = clean[..name_bytes.len().min(155)].rfind('/') {
+        let prefix_b = clean[..split_pos].as_bytes();
+        let tail_b = clean[split_pos + 1..].as_bytes();
+        if prefix_b.len() <= 155 && tail_b.len() <= 100 {
+            hdr[..tail_b.len()].copy_from_slice(tail_b);
+            hdr[345..345 + prefix_b.len()].copy_from_slice(prefix_b);
+        } else {
+            let cut = &name_bytes[name_bytes.len() - 100..];
+            hdr[..100].copy_from_slice(cut);
+        }
+    } else {
+        let cut = &name_bytes[name_bytes.len() - 100..];
+        hdr[..100].copy_from_slice(cut);
+    }
+
+    let mode = if is_dir { b"0000755\0" } else { b"0000644\0" };
+    hdr[100..108].copy_from_slice(mode);
+    hdr[108..116].copy_from_slice(b"0000000\0");
+    hdr[116..124].copy_from_slice(b"0000000\0");
+    let sz_oct = format!("{:011o}\0", if is_dir { 0 } else { size.min(0o77777777777) });
+    hdr[124..136].copy_from_slice(sz_oct.as_bytes());
+    let mt_oct = format!("{:011o}\0", mtime.min(0o77777777777));
+    hdr[136..148].copy_from_slice(mt_oct.as_bytes());
+    hdr[148..156].copy_from_slice(b"        ");
+    hdr[156] = if is_dir { b'5' } else { b'0' };
+    hdr[257..263].copy_from_slice(b"ustar\0");
+    hdr[263..265].copy_from_slice(b"00");
+
+    let sum: u32 = hdr.iter().map(|&b| b as u32).sum();
+    let cksum = format!("{:06o}\0 ", sum);
+    hdr[148..156].copy_from_slice(cksum.as_bytes());
+    out.write_all(&hdr)
+}
+
+fn add_path_to_tar(
+    out: &mut impl io::Write,
+    tar_name: &str,
+    src_path: &Path,
+    cancel: &AtomicBool,
+    done_count: &mut usize,
+    on_progress: &mut impl FnMut(usize, &str),
+) -> Result<bool, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(true);
+    }
+    let meta = fs::metadata(src_path).map_err(|e| format!("{}: {}", src_path.display(), e))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    if meta.is_dir() {
+        write_tar_header(out, tar_name, 0, mtime, true)
+            .map_err(|e| format!("{}: {}", src_path.display(), e))?;
+        let rd = fs::read_dir(src_path).map_err(|e| format!("{}: {}", src_path.display(), e))?;
+        for entry in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(true);
+            }
+            let child_path = entry.path();
+            let child_name = entry.file_name().to_string_lossy().to_string();
+            let child_tar = format!("{}/{}", tar_name.trim_end_matches('/'), child_name);
+            if add_path_to_tar(out, &child_tar, &child_path, cancel, done_count, on_progress)? {
+                return Ok(true);
+            }
+        }
+    } else {
+        let size = meta.len();
+        write_tar_header(out, tar_name, size, mtime, false)
+            .map_err(|e| format!("{}: {}", src_path.display(), e))?;
+        let mut infile =
+            File::open(src_path).map_err(|e| format!("{}: {}", src_path.display(), e))?;
+        let copied = io::copy(&mut infile, out)
+            .map_err(|e| format!("{}: {}", src_path.display(), e))?;
+        let rem = (copied % 512) as usize;
+        if rem > 0 {
+            let pad = vec![0u8; 512 - rem];
+            out.write_all(&pad)
+                .map_err(|e| format!("{}: {}", src_path.display(), e))?;
+        }
+        *done_count += 1;
+        on_progress(*done_count, tar_name);
+    }
+    Ok(false)
+}
+
+pub fn pack_to_targz_sync(
+    items: &[PathBuf],
+    tgz_path: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(usize, usize, &str),
+) -> (usize, Vec<String>, bool) {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+
+    if let Some(parent) = tgz_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let file = match File::create(tgz_path) {
+        Ok(f) => f,
+        Err(e) => return (0, vec![format!("{}: {}", tgz_path.display(), e)], false),
+    };
+    let mut gz = GzEncoder::new(file, Compression::default());
+
+    let total = items.len();
+    let mut done_files = 0usize;
+    let mut errors = Vec::new();
+    let mut cancelled = false;
+
+    for (idx, item) in items.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let name = item
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        on_progress(idx, total, &name);
+
+        let mut progress_inner = |_count: usize, cur_name: &str| {
+            on_progress(idx, total, cur_name);
+        };
+        match add_path_to_tar(
+            &mut gz,
+            &name,
+            item,
+            cancel,
+            &mut done_files,
+            &mut progress_inner,
+        ) {
+            Ok(true) => {
+                cancelled = true;
+                break;
+            }
+            Ok(false) => {}
+            Err(e) => errors.push(e),
+        }
+    }
+
+    if let Err(e) = io::Write::write_all(&mut gz, &[0u8; 1024]) {
+        errors.push(format!("{}: {}", tgz_path.display(), e));
+    }
+    if let Err(e) = gz.finish() {
+        errors.push(format!("{}: {}", tgz_path.display(), e));
+    }
+    if cancelled {
+        let _ = fs::remove_file(tgz_path);
+    }
+    (done_files, errors, cancelled)
+}
+
 pub fn is_supported_archive_path(path: &Path) -> bool {
     let low = path
         .file_name()
@@ -526,7 +698,16 @@ pub fn start_archive_job(op: ArchiveOp, ctx: egui::Context) -> ArchiveJob {
     std::thread::spawn(move || {
         match op {
             ArchiveOp::Pack { items, zip_path } => {
-                let (count, errors, cancelled) =
+                let (count, errors, cancelled) = if is_tar_gz_path(&zip_path) {
+                    pack_to_targz_sync(&items, &zip_path, &cancel_worker, |done, total, cur| {
+                        let _ = tx.send(ArchiveMsg::Progress {
+                            done,
+                            total,
+                            current: cur.to_string(),
+                        });
+                        ctx.request_repaint();
+                    })
+                } else {
                     pack_to_zip_sync(&items, &zip_path, &cancel_worker, |done, total, cur| {
                         let _ = tx.send(ArchiveMsg::Progress {
                             done,
@@ -534,7 +715,8 @@ pub fn start_archive_job(op: ArchiveOp, ctx: egui::Context) -> ArchiveJob {
                             current: cur.to_string(),
                         });
                         ctx.request_repaint();
-                    });
+                    })
+                };
                 let _ = tx.send(ArchiveMsg::Done {
                     is_pack: true,
                     count,
@@ -663,6 +845,18 @@ mod tests {
         assert!(te.is_empty());
         assert_eq!(tc, 1);
         assert_eq!(fs::read(dst_tar.join("hello.txt")).unwrap(), b"TAR_GZ_OK");
+
+        // pack_to_targz_sync roundtrip test
+        let tgz_pack = dir.join("packed.tar.gz");
+        let pf1 = src.join("a.txt");
+        let psub = src.join("sub");
+        let (pc, pe, pcanc) = pack_to_targz_sync(&[pf1, psub], &tgz_pack, &cancel, |_, _, _| {});
+        assert!(!pcanc);
+        assert!(pe.is_empty());
+        assert_eq!(pc, 2);
+        let entries2 = list_archive_detailed(&tgz_pack).unwrap();
+        assert!(entries2.iter().any(|e| e.name.ends_with("a.txt")));
+        assert!(entries2.iter().any(|e| e.name.ends_with("sub/b.txt")));
 
         let _ = fs::remove_dir_all(&dir);
     }

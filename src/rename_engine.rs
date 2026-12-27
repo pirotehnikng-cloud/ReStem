@@ -81,6 +81,28 @@ pub enum NumMode {
 }
 
 #[derive(PartialEq, Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub enum NumStyle {
+    #[default]
+    Digits,
+    AlphaUpper,
+    AlphaLower,
+    RomanUpper,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub enum ConditionMode {
+    #[default]
+    None,
+    ExtIs,
+    NameContains,
+    NameMatchesRegex,
+    SizeGreaterKb,
+    SizeLessKb,
+    OnlyFiles,
+    OnlyDirs,
+}
+
+#[derive(PartialEq, Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub enum ExtMode {
     #[default]
     Keep,
@@ -267,6 +289,18 @@ pub struct FullPreset {
     pub clean_release_tags: bool,
     #[serde(default)]
     pub swap_delimiter: String,
+    #[serde(default)]
+    pub num_style: NumStyle,
+    #[serde(default)]
+    pub condition_mode: ConditionMode,
+    #[serde(default)]
+    pub condition_arg: String,
+    #[serde(default)]
+    pub normalize_yo_e: bool,
+    #[serde(default)]
+    pub date_in_name_shift_days: i32,
+    #[serde(default)]
+    pub date_in_name_reformat: bool,
 }
 
 impl Default for FullPreset {
@@ -310,6 +344,12 @@ impl Default for FullPreset {
             strip_brackets: false,
             clean_release_tags: false,
             swap_delimiter: String::new(),
+            num_style: NumStyle::Digits,
+            condition_mode: ConditionMode::None,
+            condition_arg: String::new(),
+            normalize_yo_e: false,
+            date_in_name_shift_days: 0,
+            date_in_name_reformat: false,
         }
     }
 }
@@ -416,6 +456,12 @@ pub struct RenameConfig {
     pub strip_brackets: bool,
     pub clean_release_tags: bool,
     pub swap_delimiter: String,
+    pub num_style: NumStyle,
+    pub condition_mode: ConditionMode,
+    pub condition_arg: String,
+    pub normalize_yo_e: bool,
+    pub date_in_name_shift_days: i32,
+    pub date_in_name_reformat: bool,
 }
 
 impl From<&FullPreset> for RenameConfig {
@@ -474,6 +520,12 @@ impl From<&FullPreset> for RenameConfig {
             strip_brackets: p.strip_brackets,
             clean_release_tags: p.clean_release_tags,
             swap_delimiter: p.swap_delimiter.clone(),
+            num_style: p.num_style,
+            condition_mode: p.condition_mode,
+            condition_arg: p.condition_arg.clone(),
+            normalize_yo_e: p.normalize_yo_e,
+            date_in_name_shift_days: p.date_in_name_shift_days,
+            date_in_name_reformat: p.date_in_name_reformat,
         }
     }
 }
@@ -1170,6 +1222,226 @@ pub fn split_stem_and_ext(name: &str, is_dir: bool) -> (String, String) {
     }
 }
 
+pub fn matches_condition(cfg: &RenameConfig, entry: &FsEntry) -> bool {
+    let arg = cfg.condition_arg.trim();
+    match cfg.condition_mode {
+        ConditionMode::None => true,
+        ConditionMode::OnlyFiles => !entry.is_dir,
+        ConditionMode::OnlyDirs => entry.is_dir,
+        ConditionMode::ExtIs => {
+            if arg.is_empty() {
+                return true;
+            }
+            let cur = entry.ext_lower.as_str();
+            arg.split([',', ';', ' '])
+                .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .any(|e| e == cur)
+        }
+        ConditionMode::NameContains => {
+            if arg.is_empty() {
+                return true;
+            }
+            entry.name.to_lowercase().contains(&arg.to_lowercase())
+        }
+        ConditionMode::NameMatchesRegex => {
+            if arg.is_empty() {
+                return true;
+            }
+            Regex::new(arg)
+                .map(|r| r.is_match(&entry.name))
+                .unwrap_or(true)
+        }
+        ConditionMode::SizeGreaterKb => {
+            let kb = arg.parse::<u64>().unwrap_or(0);
+            !entry.is_dir && entry.size >= kb.saturating_mul(1024)
+        }
+        ConditionMode::SizeLessKb => {
+            let kb = arg.parse::<u64>().unwrap_or(u64::MAX / 1024);
+            !entry.is_dir && entry.size <= kb.saturating_mul(1024)
+        }
+    }
+}
+
+pub fn normalize_yo_and_typography(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            'ё' => out.push('е'),
+            'Ё' => out.push('Е'),
+            '«' | '»' | '„' | '“' | '”' => out.push('"'),
+            '’' | '‘' => out.push('\''),
+            '—' | '–' => out.push('-'),
+            '…' => out.push_str("..."),
+            '\u{00A0}' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn days_from_civil(y: i32, m: i32, d: i32) -> i32 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i32) -> (i32, i32, i32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    (y + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+fn is_valid_ymd(y: i32, m: i32, d: i32) -> bool {
+    if !(1900..=2100).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return false;
+    }
+    let (cy, cm, cd) = civil_from_days(days_from_civil(y, m, d));
+    cy == y && cm == m && cd == d
+}
+
+/// Finds `YYYY-MM-DD`, `DD.MM.YYYY`, `DD-MM-YYYY`, or `YYYYMMDD` in stem, shifts by `shift_days`,
+/// and formats as `YYYY-MM-DD` (if `reformat_to_iso` or `shift_days != 0`).
+pub fn transform_dates_in_stem(stem: &str, reformat_to_iso: bool, shift_days: i32) -> String {
+    if !reformat_to_iso && shift_days == 0 {
+        return stem.to_string();
+    }
+    // 1) YYYY-MM-DD or YYYY.MM.DD
+    let mut s = if let Ok(re_iso) = Regex::new(r"\b(\d{4})[.\-](\d{2})[.\-](\d{2})\b") {
+        re_iso
+            .replace_all(stem, |caps: &regex::Captures| {
+                let y = caps[1].parse::<i32>().unwrap_or(0);
+                let m = caps[2].parse::<i32>().unwrap_or(0);
+                let d = caps[3].parse::<i32>().unwrap_or(0);
+                if is_valid_ymd(y, m, d) {
+                    let (ny, nm, nd) = civil_from_days(days_from_civil(y, m, d) + shift_days);
+                    format!("{:04}-{:02}-{:02}", ny, nm, nd)
+                } else {
+                    caps[0].to_string()
+                }
+            })
+            .into_owned()
+    } else {
+        stem.to_string()
+    };
+
+    // 2) DD.MM.YYYY or DD-MM-YYYY
+    if let Ok(re_eu) = Regex::new(r"\b(\d{2})[.\-](\d{2})[.\-](\d{4})\b") {
+        s = re_eu
+            .replace_all(&s, |caps: &regex::Captures| {
+                let d = caps[1].parse::<i32>().unwrap_or(0);
+                let m = caps[2].parse::<i32>().unwrap_or(0);
+                let y = caps[3].parse::<i32>().unwrap_or(0);
+                if is_valid_ymd(y, m, d) {
+                    let (ny, nm, nd) = civil_from_days(days_from_civil(y, m, d) + shift_days);
+                    if reformat_to_iso {
+                        format!("{:04}-{:02}-{:02}", ny, nm, nd)
+                    } else {
+                        format!("{:02}.{:02}.{:04}", nd, nm, ny)
+                    }
+                } else {
+                    caps[0].to_string()
+                }
+            })
+            .into_owned();
+    }
+
+    // 3) Compact YYYYMMDD (e.g. IMG_20261225_...)
+    let mut final_out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            let len = i - start;
+            if len == 8 {
+                let run: String = chars[start..i].iter().collect();
+                let y = run[0..4].parse::<i32>().unwrap_or(0);
+                let m = run[4..6].parse::<i32>().unwrap_or(0);
+                let d = run[6..8].parse::<i32>().unwrap_or(0);
+                if is_valid_ymd(y, m, d) {
+                    let (ny, nm, nd) = civil_from_days(days_from_civil(y, m, d) + shift_days);
+                    if reformat_to_iso {
+                        final_out.push_str(&format!("{:04}-{:02}-{:02}", ny, nm, nd));
+                    } else {
+                        final_out.push_str(&format!("{:04}{:02}{:02}", ny, nm, nd));
+                    }
+                    continue;
+                }
+            }
+            for ch in &chars[start..i] {
+                final_out.push(*ch);
+            }
+        } else {
+            final_out.push(chars[i]);
+            i += 1;
+        }
+    }
+
+    final_out
+}
+
+pub fn format_number_with_style(num: usize, pad: usize, style: NumStyle) -> String {
+    match style {
+        NumStyle::Digits => format!("{:0width$}", num, width = pad.max(1)),
+        NumStyle::AlphaUpper | NumStyle::AlphaLower => {
+            let mut n = num.max(1);
+            let mut chars = Vec::new();
+            while n > 0 {
+                n -= 1;
+                let rem = (n % 26) as u8;
+                let base = if style == NumStyle::AlphaUpper { b'A' } else { b'a' };
+                chars.push((base + rem) as char);
+                n /= 26;
+            }
+            chars.reverse();
+            chars.into_iter().collect()
+        }
+        NumStyle::RomanUpper => {
+            if num == 0 || num > 3999 {
+                return num.to_string();
+            }
+            let table = [
+                (1000, "M"),
+                (900, "CM"),
+                (500, "D"),
+                (400, "CD"),
+                (100, "C"),
+                (90, "XC"),
+                (50, "L"),
+                (40, "XL"),
+                (10, "X"),
+                (9, "IX"),
+                (5, "V"),
+                (4, "IV"),
+                (1, "I"),
+            ];
+            let mut rem = num;
+            let mut out = String::new();
+            for (val, sym) in table {
+                while rem >= val {
+                    out.push_str(sym);
+                    rem -= val;
+                }
+            }
+            out
+        }
+    }
+}
+
 pub fn compute_new_name(
     cfg: &RenameConfig,
     entry: &FsEntry,
@@ -1177,6 +1449,10 @@ pub fn compute_new_name(
     custom_list_override: Option<&str>,
     hash_cache: &mut HashCache,
 ) -> String {
+    if !matches_condition(cfg, entry) {
+        return entry.name.clone();
+    }
+
     let (mut stem, raw_ext) = split_stem_and_ext(&entry.name, entry.is_dir);
 
     if let Some(custom_line) = custom_list_override {
@@ -1237,6 +1513,16 @@ pub fn compute_new_name(
                 }
                 if !cfg.swap_delimiter.is_empty() {
                     stem = swap_parts_by_delimiter(&stem, &cfg.swap_delimiter);
+                }
+                if cfg.normalize_yo_e {
+                    stem = normalize_yo_and_typography(&stem);
+                }
+                if cfg.date_in_name_reformat || cfg.date_in_name_shift_days != 0 {
+                    stem = transform_dates_in_stem(
+                        &stem,
+                        cfg.date_in_name_reformat,
+                        cfg.date_in_name_shift_days,
+                    );
                 }
             }
             RuleStage::InsertAtPos => {
@@ -1306,7 +1592,7 @@ pub fn compute_new_name(
             RuleStage::Numbering => {
                 if cfg.num_mode != NumMode::None {
                     let num = cfg.num_start + idx * cfg.num_step.max(1);
-                    let num_str = format!("{:0width$}", num, width = cfg.num_pad.max(1));
+                    let num_str = format_number_with_style(num, cfg.num_pad, cfg.num_style);
                     stem = match cfg.num_mode {
                         NumMode::Suffix if !stem.is_empty() => {
                             format!("{}{}{}", stem, cfg.num_sep, num_str)
@@ -2296,5 +2582,14 @@ mod tests {
             swap_parts_by_delimiter("Artist - Track Name", " - "),
             "Track Name - Artist"
         );
+
+        assert_eq!(normalize_yo_and_typography("Ёжик — «Привет»"), "Ежик - \"Привет\"");
+        assert_eq!(
+            transform_dates_in_stem("Отчет 25.12.2026 финал", true, 2),
+            "Отчет 2026-12-27 финал"
+        );
+        assert_eq!(format_number_with_style(1, 2, NumStyle::AlphaUpper), "A");
+        assert_eq!(format_number_with_style(28, 2, NumStyle::AlphaLower), "ab");
+        assert_eq!(format_number_with_style(14, 2, NumStyle::RomanUpper), "XIV");
     }
 }

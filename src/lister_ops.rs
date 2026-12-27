@@ -245,6 +245,306 @@ pub fn compute_line_diff(left: &str, right: &str) -> Vec<DiffRow> {
     rows
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntaxTokenKind {
+    Normal,
+    Keyword,
+    String,
+    Comment,
+    Number,
+    Key,
+}
+
+pub fn is_syntax_highlight_ext(ext_lower: &str) -> bool {
+    matches!(
+        ext_lower,
+        "json"
+            | "rs"
+            | "py"
+            | "js"
+            | "ts"
+            | "jsx"
+            | "tsx"
+            | "xml"
+            | "html"
+            | "htm"
+            | "md"
+            | "ini"
+            | "toml"
+            | "yml"
+            | "yaml"
+            | "bat"
+            | "cmd"
+            | "sh"
+            | "ps1"
+            | "css"
+    )
+}
+
+fn is_keyword_for_ext(word: &str, ext_lower: &str) -> bool {
+    match ext_lower {
+        "json" => matches!(word, "true" | "false" | "null"),
+        "toml" | "yml" | "yaml" | "ini" => {
+            matches!(word, "true" | "false" | "null" | "yes" | "no" | "on" | "off")
+        }
+        "rs" => matches!(
+            word,
+            "fn" | "let"
+                | "mut"
+                | "pub"
+                | "struct"
+                | "enum"
+                | "impl"
+                | "trait"
+                | "use"
+                | "mod"
+                | "match"
+                | "if"
+                | "else"
+                | "for"
+                | "while"
+                | "loop"
+                | "return"
+                | "true"
+                | "false"
+                | "Some"
+                | "None"
+                | "Ok"
+                | "Err"
+                | "self"
+                | "Self"
+                | "where"
+                | "async"
+                | "await"
+                | "const"
+                | "static"
+                | "type"
+        ),
+        "py" => matches!(
+            word,
+            "def" | "class"
+                | "import"
+                | "from"
+                | "as"
+                | "if"
+                | "elif"
+                | "else"
+                | "for"
+                | "while"
+                | "return"
+                | "yield"
+                | "try"
+                | "except"
+                | "with"
+                | "True"
+                | "False"
+                | "None"
+                | "and"
+                | "or"
+                | "not"
+                | "in"
+                | "is"
+                | "async"
+                | "await"
+        ),
+        "js" | "ts" | "jsx" | "tsx" => matches!(
+            word,
+            "function"
+                | "const"
+                | "let"
+                | "var"
+                | "import"
+                | "export"
+                | "from"
+                | "if"
+                | "else"
+                | "for"
+                | "while"
+                | "return"
+                | "class"
+                | "interface"
+                | "type"
+                | "async"
+                | "await"
+                | "true"
+                | "false"
+                | "null"
+                | "undefined"
+                | "new"
+        ),
+        _ => matches!(
+            word,
+            "if" | "else"
+                | "then"
+                | "fi"
+                | "for"
+                | "do"
+                | "done"
+                | "while"
+                | "function"
+                | "echo"
+                | "set"
+                | "true"
+                | "false"
+                | "return"
+                | "exit"
+        ),
+    }
+}
+
+/// Lightweight per-line syntax tokenizer for Lister (`F3`) and Quick View (`Ctrl+Q`).
+pub fn highlight_line(line: &str, ext_lower: &str) -> Vec<(SyntaxTokenKind, String)> {
+    let trimmed = line.trim_start();
+    if ext_lower == "md" && trimmed.starts_with('#') {
+        return vec![(SyntaxTokenKind::Keyword, line.to_string())];
+    }
+    if matches!(ext_lower, "ini" | "toml") && trimmed.starts_with('[') && trimmed.ends_with(']') {
+        return vec![(SyntaxTokenKind::Key, line.to_string())];
+    }
+    if matches!(ext_lower, "bat" | "cmd")
+        && (trimmed.to_ascii_lowercase().starts_with("rem ") || trimmed.starts_with("::"))
+    {
+        return vec![(SyntaxTokenKind::Comment, line.to_string())];
+    }
+    if matches!(ext_lower, "py" | "sh" | "ps1" | "toml" | "yml" | "yaml")
+        && trimmed.starts_with('#')
+    {
+        return vec![(SyntaxTokenKind::Comment, line.to_string())];
+    }
+    if ext_lower == "ini" && trimmed.starts_with(';') {
+        return vec![(SyntaxTokenKind::Comment, line.to_string())];
+    }
+
+    let chars: Vec<char> = line.chars().collect();
+    let mut out: Vec<(SyntaxTokenKind, String)> = Vec::new();
+    let mut i = 0usize;
+    let n = chars.len();
+
+    let push_tok = |out: &mut Vec<(SyntaxTokenKind, String)>, kind: SyntaxTokenKind, text: String| {
+        if text.is_empty() {
+            return;
+        }
+        if let Some((last_k, last_s)) = out.last_mut() {
+            if *last_k == kind {
+                last_s.push_str(&text);
+                return;
+            }
+        }
+        out.push((kind, text));
+    };
+
+    while i < n {
+        let ch = chars[i];
+        // Line comments
+        if ch == '/' && i + 1 < n && chars[i + 1] == '/' {
+            push_tok(
+                &mut out,
+                SyntaxTokenKind::Comment,
+                chars[i..].iter().collect(),
+            );
+            break;
+        }
+        if (ch == '#' && matches!(ext_lower, "py" | "sh" | "ps1" | "toml" | "yml" | "yaml"))
+            || (ch == ';' && ext_lower == "ini")
+        {
+            push_tok(
+                &mut out,
+                SyntaxTokenKind::Comment,
+                chars[i..].iter().collect(),
+            );
+            break;
+        }
+        if ch == '<' && i + 3 < n && chars[i + 1] == '!' && chars[i + 2] == '-' && chars[i + 3] == '-'
+        {
+            let rest_str: String = chars[i..].iter().collect();
+            push_tok(&mut out, SyntaxTokenKind::Comment, rest_str);
+            break;
+        }
+
+        // Strings
+        if ch == '"' || ch == '\'' || ch == '`' {
+            let quote = ch;
+            let start = i;
+            i += 1;
+            let mut esc = false;
+            while i < n {
+                let c = chars[i];
+                if esc {
+                    esc = false;
+                } else if c == '\\' && quote != '`' {
+                    esc = true;
+                } else if c == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let s: String = chars[start..i].iter().collect();
+            // Check if JSON key: `"foo":`
+            let mut k = i;
+            while k < n && chars[k].is_whitespace() {
+                k += 1;
+            }
+            let kind = if quote == '"' && ext_lower == "json" && k < n && chars[k] == ':' {
+                SyntaxTokenKind::Key
+            } else {
+                SyntaxTokenKind::String
+            };
+            push_tok(&mut out, kind, s);
+            continue;
+        }
+
+        // Numbers
+        if ch.is_ascii_digit() {
+            let start = i;
+            while i < n
+                && (chars[i].is_ascii_alphanumeric()
+                    || chars[i] == '.'
+                    || chars[i] == '_'
+                    || chars[i] == 'x')
+            {
+                i += 1;
+            }
+            push_tok(
+                &mut out,
+                SyntaxTokenKind::Number,
+                chars[start..i].iter().collect(),
+            );
+            continue;
+        }
+
+        // Identifiers / keys / keywords
+        if ch.is_alphabetic() || ch == '_' {
+            let start = i;
+            while i < n && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '-') {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            let mut k = i;
+            while k < n && chars[k] == ' ' {
+                k += 1;
+            }
+            let is_kv = matches!(ext_lower, "toml" | "yml" | "yaml" | "ini")
+                && k < n
+                && (chars[k] == '=' || chars[k] == ':');
+            let kind = if is_kv {
+                SyntaxTokenKind::Key
+            } else if is_keyword_for_ext(&word, ext_lower) {
+                SyntaxTokenKind::Keyword
+            } else {
+                SyntaxTokenKind::Normal
+            };
+            push_tok(&mut out, kind, word);
+            continue;
+        }
+
+        push_tok(&mut out, SyntaxTokenKind::Normal, ch.to_string());
+        i += 1;
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +568,24 @@ mod tests {
         assert_eq!(diff[1].kind, DiffKind::Changed);
         assert_eq!(diff[2].kind, DiffKind::Same);
         assert_eq!(diff[3].kind, DiffKind::Added);
+    }
+
+    #[test]
+    fn test_syntax_highlight_line() {
+        let json_toks = highlight_line(r#"  "port": 8080,"#, "json");
+        assert!(json_toks
+            .iter()
+            .any(|(k, s)| *k == SyntaxTokenKind::Key && s == "\"port\""));
+        assert!(json_toks
+            .iter()
+            .any(|(k, s)| *k == SyntaxTokenKind::Number && s == "8080"));
+
+        let rs_toks = highlight_line("pub fn main() { // hi", "rs");
+        assert!(rs_toks
+            .iter()
+            .any(|(k, s)| *k == SyntaxTokenKind::Keyword && s == "fn"));
+        assert!(rs_toks
+            .iter()
+            .any(|(k, s)| *k == SyntaxTokenKind::Comment && s.contains("// hi")));
     }
 }

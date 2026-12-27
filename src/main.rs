@@ -7,12 +7,14 @@ mod doc_info;
 mod file_ops;
 mod geo_cities;
 mod hash_utils;
+mod image_ops;
 mod lister_ops;
 mod media_info;
 mod photo_meta;
 mod rename_engine;
 mod scanner;
 mod search_ops;
+mod split_ops;
 mod time_ops;
 mod updater;
 
@@ -26,13 +28,19 @@ use file_ops::{
     SyncPlanItem, TransferJob, TransferMode, TransferMsg,
 };
 use hash_utils::{DupScanMsg, DuplicateGroup, HashJob, HashJobMsg, HashResultRow};
-use lister_ops::{DiffKind, DiffRow, ListerEncoding, ListerMode};
+use image_ops::{
+    ImgConvertFormat, ImgConvertJob, ImgConvertMsg, ImgConvertOptions, SimScanJob, SimScanMsg,
+    SimilarPhotoGroup,
+};
+use lister_ops::{DiffKind, DiffRow, ListerEncoding, ListerMode, SyntaxTokenKind};
 use rename_engine::{
     build_rollback_bat, compute_preview, default_rule_order, execute_rename_batch,
-    execute_undo_batch, format_timestamp, load_presets_json, save_presets_json, CaseMode, ExtMode,
-    FsEntry, FullPreset, HashCache, Lang, NumMode, PreviewRow, RenameConfig, ReplaceStep,
-    RowIssue, RuleStage, SizeFilterMode, SortField, StatusFilter, TranslitMode, UndoBatch,
+    execute_undo_batch, format_timestamp, load_presets_json, save_presets_json, CaseMode,
+    ConditionMode, ExtMode, FsEntry, FullPreset, HashCache, Lang, NumMode, NumStyle, PreviewRow,
+    RenameConfig, ReplaceStep, RowIssue, RuleStage, SizeFilterMode, SortField, StatusFilter,
+    TranslitMode, UndoBatch,
 };
+use split_ops::{SplitOpJob, SplitOpMsg};
 use scanner::{ScanJob, ScanMsg};
 use search_ops::{SearchJob, SearchMsg, SearchQuery};
 use serde::{Deserialize, Serialize};
@@ -499,6 +507,132 @@ fn session_json_path() -> PathBuf {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct HotkeyBinding {
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    key: String,
+}
+
+impl HotkeyBinding {
+    fn new(ctrl: bool, alt: bool, shift: bool, key: &str) -> Self {
+        Self {
+            ctrl,
+            alt,
+            shift,
+            key: key.to_string(),
+        }
+    }
+
+    fn matches(&self, i: &egui::InputState) -> bool {
+        if i.modifiers.ctrl != self.ctrl
+            || i.modifiers.alt != self.alt
+            || i.modifiers.shift != self.shift
+        {
+            return false;
+        }
+        let Some(k) = parse_egui_key(&self.key) else {
+            return false;
+        };
+        i.key_pressed(k)
+    }
+
+    fn label(&self) -> String {
+        let mut parts = Vec::new();
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        parts.push(&self.key);
+        parts.join("+")
+    }
+}
+
+fn parse_egui_key(name: &str) -> Option<egui::Key> {
+    match name {
+        "Q" => Some(egui::Key::Q),
+        "M" => Some(egui::Key::M),
+        "P" => Some(egui::Key::P),
+        "K" => Some(egui::Key::K),
+        "D" => Some(egui::Key::D),
+        "T" => Some(egui::Key::T),
+        "W" => Some(egui::Key::W),
+        "R" => Some(egui::Key::R),
+        "O" => Some(egui::Key::O),
+        "Z" => Some(egui::Key::Z),
+        "U" => Some(egui::Key::U),
+        "F2" => Some(egui::Key::F2),
+        "F3" => Some(egui::Key::F3),
+        "F4" => Some(egui::Key::F4),
+        "F5" => Some(egui::Key::F5),
+        "F6" => Some(egui::Key::F6),
+        "F7" => Some(egui::Key::F7),
+        "F8" => Some(egui::Key::F8),
+        "F9" => Some(egui::Key::F9),
+        "2" => Some(egui::Key::Num2),
+        "Enter" => Some(egui::Key::Enter),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct HotkeyConfig {
+    #[serde(default = "hk_quick_view")]
+    quick_view: HotkeyBinding,
+    #[serde(default = "hk_mask")]
+    mask: HotkeyBinding,
+    #[serde(default = "hk_search")]
+    search: HotkeyBinding,
+    #[serde(default = "hk_cmd_palette")]
+    cmd_palette: HotkeyBinding,
+    #[serde(default = "hk_dual")]
+    dual_pane: HotkeyBinding,
+    #[serde(default = "hk_pack")]
+    pack: HotkeyBinding,
+    #[serde(default = "hk_unpack")]
+    unpack: HotkeyBinding,
+    #[serde(default = "hk_lister")]
+    lister: HotkeyBinding,
+    #[serde(default = "hk_diff")]
+    diff: HotkeyBinding,
+    #[serde(default = "hk_apply")]
+    apply: HotkeyBinding,
+}
+
+fn hk_quick_view() -> HotkeyBinding { HotkeyBinding::new(true, false, false, "Q") }
+fn hk_mask() -> HotkeyBinding { HotkeyBinding::new(true, false, false, "M") }
+fn hk_search() -> HotkeyBinding { HotkeyBinding::new(false, true, false, "F7") }
+fn hk_cmd_palette() -> HotkeyBinding { HotkeyBinding::new(true, false, false, "P") }
+fn hk_dual() -> HotkeyBinding { HotkeyBinding::new(true, false, false, "2") }
+fn hk_pack() -> HotkeyBinding { HotkeyBinding::new(false, true, false, "F5") }
+fn hk_unpack() -> HotkeyBinding { HotkeyBinding::new(false, true, false, "F9") }
+fn hk_lister() -> HotkeyBinding { HotkeyBinding::new(false, false, false, "F3") }
+fn hk_diff() -> HotkeyBinding { HotkeyBinding::new(false, false, true, "F3") }
+fn hk_apply() -> HotkeyBinding { HotkeyBinding::new(true, false, false, "Enter") }
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            quick_view: hk_quick_view(),
+            mask: hk_mask(),
+            search: hk_search(),
+            cmd_palette: hk_cmd_palette(),
+            dual_pane: hk_dual(),
+            pack: hk_pack(),
+            unpack: hk_unpack(),
+            lister: hk_lister(),
+            diff: hk_diff(),
+            apply: hk_apply(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 struct FolderRule {
     #[serde(default)]
@@ -521,6 +655,16 @@ struct SessionState {
     active_pane: usize,
     #[serde(default)]
     folder_rules: Vec<FolderRule>,
+    #[serde(default)]
+    hist_find: Vec<String>,
+    #[serde(default)]
+    hist_replace: Vec<String>,
+    #[serde(default)]
+    hist_prefix: Vec<String>,
+    #[serde(default)]
+    hist_suffix: Vec<String>,
+    #[serde(default)]
+    hotkeys: HotkeyConfig,
 }
 
 struct FilePane {
@@ -626,6 +770,7 @@ struct ListerState {
     search_query: String,
     search_match_idx: usize,
     show_line_numbers: bool,
+    syntax_highlight: bool,
     diff_left_path: Option<PathBuf>,
     diff_right_path: Option<PathBuf>,
     diff_rows: Vec<DiffRow>,
@@ -645,6 +790,7 @@ impl Default for ListerState {
             search_query: String::new(),
             search_match_idx: 0,
             show_line_numbers: true,
+            syntax_highlight: true,
             diff_left_path: None,
             diff_right_path: None,
             diff_rows: Vec::new(),
@@ -747,9 +893,12 @@ struct ReStemApp {
     check_updates: bool,
 
     dual_pane: bool,
+    quick_view: bool,
+    show_ext_col: bool,
     show_left_sidebar: bool,
     show_right_sidebar: bool,
     compare_active: bool,
+    compare_by_content: bool,
     drives: Vec<PathBuf>,
     bookmarks: Vec<PathBuf>,
 
@@ -780,6 +929,7 @@ struct ReStemApp {
 
     zip_pack_modal_open: bool,
     zip_pack_name: String,
+    zip_pack_targz: bool,
     zip_unpack_modal: Option<UnpackModalState>,
 
     time_modal_open: bool,
@@ -798,10 +948,42 @@ struct ReStemApp {
     id3_year: String,
     id3_track: String,
     id3_genre: String,
+    id3_from_fn_mode: bool,
+    id3_fn_pattern: String,
 
     lister: ListerState,
     sync_modal: SyncModalState,
     hash_modal: HashModalState,
+
+    img_conv_modal_open: bool,
+    img_conv_opts: ImgConvertOptions,
+    img_conv_job: Option<ImgConvertJob>,
+
+    split_modal_open: bool,
+    split_mode_combine: bool,
+    split_part_mb: u64,
+    split_target: Option<PathBuf>,
+    split_job: Option<SplitOpJob>,
+
+    ext_edit_modal_open: bool,
+    ext_edit_tmp_path: Option<PathBuf>,
+    ext_edit_paths: Vec<PathBuf>,
+
+    watch_enabled: bool,
+    watch_modal_open: bool,
+    watch_dir: Option<PathBuf>,
+    watch_preset: String,
+    watch_last_scan: Option<std::time::Instant>,
+
+    hotkeys: HotkeyConfig,
+    hotkeys_modal_open: bool,
+
+    dropped_files_pending: Option<(Vec<PathBuf>, PathBuf)>,
+
+    hist_find: Vec<String>,
+    hist_replace: Vec<String>,
+    hist_prefix: Vec<String>,
+    hist_suffix: Vec<String>,
 
     cmd_palette_open: bool,
     cmd_palette_query: String,
@@ -832,6 +1014,13 @@ struct ReStemApp {
     dup_rx: Option<mpsc::Receiver<DupScanMsg>>,
     dup_groups: Vec<DuplicateGroup>,
     dup_checked: HashSet<PathBuf>,
+    dup_tab: u8,
+    sim_scanning: bool,
+    sim_progress: (usize, usize),
+    sim_threshold: u8,
+    sim_job: Option<SimScanJob>,
+    sim_groups: Vec<SimilarPhotoGroup>,
+    sim_checked: HashSet<PathBuf>,
 
     update_state: UpdateCheckState,
     update_rx: Option<mpsc::Receiver<Result<Option<UpdateInfo>, String>>>,
@@ -889,6 +1078,12 @@ struct ReStemApp {
     strip_brackets: bool,
     clean_release_tags: bool,
     swap_delimiter: String,
+    num_style: NumStyle,
+    condition_mode: ConditionMode,
+    condition_arg: String,
+    normalize_yo_e: bool,
+    date_in_name_shift_days: i32,
+    date_in_name_reformat: bool,
 
     status_msg: String,
 }
@@ -904,9 +1099,12 @@ impl Default for ReStemApp {
             check_updates: true,
 
             dual_pane: false,
+            quick_view: false,
+            show_ext_col: false,
             show_left_sidebar: true,
             show_right_sidebar: true,
             compare_active: false,
+            compare_by_content: false,
             drives: file_ops::list_available_drives(),
             bookmarks: Vec::new(),
 
@@ -937,6 +1135,7 @@ impl Default for ReStemApp {
 
             zip_pack_modal_open: false,
             zip_pack_name: "archive.zip".to_string(),
+            zip_pack_targz: false,
             zip_unpack_modal: None,
 
             time_modal_open: false,
@@ -955,10 +1154,42 @@ impl Default for ReStemApp {
             id3_year: String::new(),
             id3_track: String::new(),
             id3_genre: String::new(),
+            id3_from_fn_mode: false,
+            id3_fn_pattern: "{track}. {artist} - {title}".to_string(),
 
             lister: ListerState::default(),
             sync_modal: SyncModalState::default(),
             hash_modal: HashModalState::default(),
+
+            img_conv_modal_open: false,
+            img_conv_opts: ImgConvertOptions::default(),
+            img_conv_job: None,
+
+            split_modal_open: false,
+            split_mode_combine: false,
+            split_part_mb: 100,
+            split_target: None,
+            split_job: None,
+
+            ext_edit_modal_open: false,
+            ext_edit_tmp_path: None,
+            ext_edit_paths: Vec::new(),
+
+            watch_enabled: false,
+            watch_modal_open: false,
+            watch_dir: None,
+            watch_preset: String::new(),
+            watch_last_scan: None,
+
+            hotkeys: HotkeyConfig::default(),
+            hotkeys_modal_open: false,
+
+            dropped_files_pending: None,
+
+            hist_find: Vec::new(),
+            hist_replace: Vec::new(),
+            hist_prefix: Vec::new(),
+            hist_suffix: Vec::new(),
 
             cmd_palette_open: false,
             cmd_palette_query: String::new(),
@@ -989,6 +1220,13 @@ impl Default for ReStemApp {
             dup_rx: None,
             dup_groups: Vec::new(),
             dup_checked: HashSet::new(),
+            dup_tab: 0,
+            sim_scanning: false,
+            sim_progress: (0, 0),
+            sim_threshold: 90,
+            sim_job: None,
+            sim_groups: Vec::new(),
+            sim_checked: HashSet::new(),
 
             update_state: UpdateCheckState::Idle,
             update_rx: None,
@@ -1046,6 +1284,12 @@ impl Default for ReStemApp {
             strip_brackets: false,
             clean_release_tags: false,
             swap_delimiter: String::new(),
+            num_style: NumStyle::Digits,
+            condition_mode: ConditionMode::None,
+            condition_arg: String::new(),
+            normalize_yo_e: false,
+            date_in_name_shift_days: 0,
+            date_in_name_reformat: false,
 
             status_msg: "Выберите папку или перетащите её мышью в окно программы.".to_string(),
         }
@@ -1116,6 +1360,12 @@ impl ReStemApp {
             strip_brackets: self.strip_brackets,
             clean_release_tags: self.clean_release_tags,
             swap_delimiter: self.swap_delimiter.clone(),
+            num_style: self.num_style,
+            condition_mode: self.condition_mode,
+            condition_arg: self.condition_arg.clone(),
+            normalize_yo_e: self.normalize_yo_e,
+            date_in_name_shift_days: self.date_in_name_shift_days,
+            date_in_name_reformat: self.date_in_name_reformat,
         }
     }
 
@@ -1159,6 +1409,12 @@ impl ReStemApp {
             strip_brackets: self.strip_brackets,
             clean_release_tags: self.clean_release_tags,
             swap_delimiter: self.swap_delimiter.clone(),
+            num_style: self.num_style,
+            condition_mode: self.condition_mode,
+            condition_arg: self.condition_arg.clone(),
+            normalize_yo_e: self.normalize_yo_e,
+            date_in_name_shift_days: self.date_in_name_shift_days,
+            date_in_name_reformat: self.date_in_name_reformat,
         }
     }
 
@@ -1208,6 +1464,12 @@ impl ReStemApp {
         self.strip_brackets = p.strip_brackets;
         self.clean_release_tags = p.clean_release_tags;
         self.swap_delimiter = p.swap_delimiter.clone();
+        self.num_style = p.num_style;
+        self.condition_mode = p.condition_mode;
+        self.condition_arg = p.condition_arg.clone();
+        self.normalize_yo_e = p.normalize_yo_e;
+        self.date_in_name_shift_days = p.date_in_name_shift_days;
+        self.date_in_name_reformat = p.date_in_name_reformat;
     }
 
     fn save_settings(&self) {
@@ -1219,6 +1481,7 @@ impl ReStemApp {
             format!("use_external_mediainfo={}", self.use_external_mediainfo),
             format!("check_updates={}", self.check_updates),
             format!("dual_pane={}", self.dual_pane),
+            format!("show_ext_col={}", self.show_ext_col),
             format!("show_left_sidebar={}", self.show_left_sidebar),
             format!("show_right_sidebar={}", self.show_right_sidebar),
             format!("hide_system_hidden={}", self.hide_system_hidden),
@@ -1235,6 +1498,11 @@ impl ReStemApp {
             pane_active_tab: [self.panes[0].active_tab, self.panes[1].active_tab],
             active_pane: self.active_pane,
             folder_rules: self.folder_rules.clone(),
+            hist_find: self.hist_find.clone(),
+            hist_replace: self.hist_replace.clone(),
+            hist_prefix: self.hist_prefix.clone(),
+            hist_suffix: self.hist_suffix.clone(),
+            hotkeys: self.hotkeys.clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&state) {
             let _ = fs::write(session_json_path(), json);
@@ -1250,6 +1518,11 @@ impl ReStemApp {
         };
         self.bookmarks = sess.bookmarks;
         self.folder_rules = sess.folder_rules;
+        self.hist_find = sess.hist_find;
+        self.hist_replace = sess.hist_replace;
+        self.hist_prefix = sess.hist_prefix;
+        self.hist_suffix = sess.hist_suffix;
+        self.hotkeys = sess.hotkeys;
         self.active_pane = sess.active_pane.min(1);
         for pane_idx in 0..2 {
             let valid_tabs: Vec<PathBuf> = sess.pane_tabs[pane_idx]
@@ -1296,6 +1569,8 @@ impl ReStemApp {
                 self.check_updates = val.trim() != "false";
             } else if let Some(val) = line.strip_prefix("dual_pane=") {
                 self.dual_pane = val.trim() == "true";
+            } else if let Some(val) = line.strip_prefix("show_ext_col=") {
+                self.show_ext_col = val.trim() == "true";
             } else if let Some(val) = line.strip_prefix("show_left_sidebar=") {
                 self.show_left_sidebar = val.trim() != "false";
             } else if let Some(val) = line.strip_prefix("show_right_sidebar=") {
@@ -1907,6 +2182,15 @@ impl ReStemApp {
             n += 1;
         }
         if self.dup_scanning {
+            n += 1;
+        }
+        if self.sim_scanning {
+            n += 1;
+        }
+        if self.img_conv_job.is_some() {
+            n += 1;
+        }
+        if self.split_job.is_some() {
             n += 1;
         }
         n
@@ -2524,15 +2808,148 @@ impl ReStemApp {
 
     fn refresh_comparison(&mut self) {
         if self.dual_pane && self.compare_active {
-            let (l_marks, r_marks) = file_ops::compute_pane_comparison(
+            let (l_marks, r_marks) = file_ops::compute_pane_comparison_with_hash(
                 &self.panes[0].all_entries,
                 &self.panes[1].all_entries,
+                self.compare_by_content,
             );
             self.panes[0].compare_marks = l_marks;
             self.panes[1].compare_marks = r_marks;
         } else {
             self.panes[0].compare_marks.clear();
             self.panes[1].compare_marks.clear();
+        }
+    }
+
+    fn start_sim_photo_scan(&mut self, ctx: &egui::Context) {
+        if let Some(prev) = self.sim_job.take() {
+            prev.cancel.store(true, Ordering::Relaxed);
+        }
+        let img_paths: Vec<PathBuf> = self
+            .active()
+            .all_entries
+            .iter()
+            .filter(|e| !e.is_dir && e.is_image)
+            .map(|e| e.path.clone())
+            .collect();
+        self.sim_scanning = true;
+        self.sim_progress = (0, img_paths.len());
+        self.sim_groups.clear();
+        self.sim_checked.clear();
+        self.sim_job = Some(image_ops::start_sim_photo_scan(
+            img_paths,
+            self.sim_threshold,
+            ctx.clone(),
+        ));
+    }
+
+    fn start_external_editor_for_active(&mut self) {
+        let mut paths = Vec::new();
+        let mut lines = Vec::new();
+        for row in &self.active().preview_rows {
+            if row.included {
+                paths.push(row.old_path.clone());
+                lines.push(row.new_name.clone());
+            }
+        }
+        if paths.is_empty() {
+            self.status_msg = self
+                .lang
+                .tr("Отметьте файлы для правки во внешнем редакторе.", "Check items to edit externally.")
+                .to_string();
+            return;
+        }
+        let tmp_path = env::temp_dir().join(format!("restem_names_{}.txt", std::process::id()));
+        if fs::write(&tmp_path, lines.join("\r\n")).is_ok() {
+            open_in_system(&tmp_path);
+            self.ext_edit_paths = paths;
+            self.ext_edit_tmp_path = Some(tmp_path);
+            self.ext_edit_modal_open = true;
+        }
+    }
+
+    fn run_watch_folder_tick(&mut self, ctx: &egui::Context) {
+        if !self.watch_enabled {
+            return;
+        }
+        let Some(dir) = self.watch_dir.clone() else {
+            return;
+        };
+        if !dir.is_dir() {
+            return;
+        }
+        let now_inst = std::time::Instant::now();
+        if let Some(last) = self.watch_last_scan {
+            if now_inst.duration_since(last) < std::time::Duration::from_secs(3) {
+                return;
+            }
+        }
+        self.watch_last_scan = Some(now_inst);
+
+        let now_sys = std::time::SystemTime::now();
+        let Ok(rd) = fs::read_dir(&dir) else {
+            return;
+        };
+        let mut entries = Vec::new();
+        for item in rd.flatten() {
+            let p = item.path();
+            if p.is_dir() {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(&p) else {
+                continue;
+            };
+            // Only pick files settled for >= 2 seconds
+            if let Ok(mod_t) = meta.modified() {
+                if let Ok(age) = now_sys.duration_since(mod_t) {
+                    if age < std::time::Duration::from_secs(2) {
+                        continue;
+                    }
+                }
+            }
+            if let Some(entry) = scanner::build_fs_entry(
+                &dir,
+                &p,
+                0,
+                Some(&meta),
+                self.use_external_mediainfo,
+            ) {
+                entries.push(entry);
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        let cfg = if !self.watch_preset.is_empty() {
+            if let Some(fp) = self.user_presets.iter().find(|p| p.title == self.watch_preset) {
+                RenameConfig::from(fp)
+            } else {
+                self.to_rename_config_for(self.active())
+            }
+        } else {
+            self.to_rename_config_for(self.active())
+        };
+        let excluded = HashSet::new();
+        let overrides = HashMap::new();
+        let mut hc = HashMap::new();
+        let (rows, _) = compute_preview(&entries, &cfg, &excluded, &overrides, &mut hc);
+        let ready: Vec<PreviewRow> = rows.into_iter().filter(|r| r.changed && r.issue == RowIssue::None).collect();
+        if !ready.is_empty() {
+            if let Ok(batch) = execute_rename_batch(&ready, self.lang) {
+                let cnt = batch.moves.len();
+                if cnt > 0 {
+                    let msg = match self.lang {
+                        Lang::Ru => format!("👁 Watch-папка: переименовано {} файлов", cnt),
+                        Lang::En => format!("👁 Watch Folder: renamed {} files", cnt),
+                    };
+                    self.status_msg = msg.clone();
+                    self.push_log(msg);
+                    if self.active().current_dir.as_ref() == Some(&dir) {
+                        let ap = self.active_pane;
+                        self.reload_pane(ap, ctx);
+                    }
+                }
+            }
         }
     }
 
@@ -2894,6 +3311,109 @@ impl ReStemApp {
         if hash_done {
             self.hash_modal.job = None;
         }
+
+        let mut sim_done: Option<Vec<SimilarPhotoGroup>> = None;
+        if let Some(job) = &self.sim_job {
+            while let Ok(msg) = job.rx.try_recv() {
+                match msg {
+                    SimScanMsg::Progress { done, total } => {
+                        self.sim_progress = (done, total);
+                    }
+                    SimScanMsg::Done(groups) => {
+                        sim_done = Some(groups);
+                    }
+                }
+            }
+        }
+        if let Some(groups) = sim_done {
+            self.sim_scanning = false;
+            self.sim_job = None;
+            self.sim_groups = groups;
+        }
+
+        let mut conv_done: Option<(usize, Vec<String>, bool)> = None;
+        if let Some(job) = &mut self.img_conv_job {
+            while let Ok(msg) = job.rx.try_recv() {
+                match msg {
+                    ImgConvertMsg::Progress {
+                        done,
+                        total,
+                        current,
+                    } => {
+                        job.done = done;
+                        job.total = total;
+                        job.current = current;
+                    }
+                    ImgConvertMsg::Done {
+                        succeeded,
+                        errors,
+                        cancelled,
+                    } => {
+                        conv_done = Some((succeeded, errors, cancelled));
+                    }
+                }
+            }
+        }
+        if let Some((cnt, errs, canc)) = conv_done {
+            self.img_conv_job = None;
+            self.reload_visible_panes(ctx);
+            let msg = if canc {
+                self.lang.tr("Конвертация фото отменена.", "Image conversion cancelled.").to_string()
+            } else if !errs.is_empty() {
+                format!("Convert ({}): {}", errs.len(), errs[0])
+            } else {
+                match self.lang {
+                    Lang::Ru => format!("Конвертировано фото: {}", cnt),
+                    Lang::En => format!("Converted images: {}", cnt),
+                }
+            };
+            self.status_msg = msg.clone();
+            self.push_log(msg);
+        }
+
+        let mut split_done: Option<(String, Option<String>, bool)> = None;
+        if let Some(job) = &mut self.split_job {
+            while let Ok(msg) = job.rx.try_recv() {
+                match msg {
+                    SplitOpMsg::Progress {
+                        done_bytes,
+                        total_bytes,
+                        current,
+                    } => {
+                        job.done_bytes = done_bytes;
+                        job.total_bytes = total_bytes;
+                        job.current = current;
+                    }
+                    SplitOpMsg::Done {
+                        message,
+                        err,
+                        cancelled,
+                    } => {
+                        split_done = Some((message, err, cancelled));
+                    }
+                }
+            }
+        }
+        if let Some((summary, err, cancelled)) = split_done {
+            self.split_job = None;
+            self.reload_visible_panes(ctx);
+            let msg = if cancelled {
+                self.lang
+                    .tr("Разбиение/склейка отменены.", "Split/Combine cancelled.")
+                    .to_string()
+            } else if let Some(e) = err {
+                format!("Split/Combine error: {}", e)
+            } else {
+                summary
+            };
+            self.status_msg = msg.clone();
+            self.push_log(msg);
+        }
+
+        if self.watch_enabled {
+            self.run_watch_folder_tick(ctx);
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
     }
 
     fn reset_rules(&mut self) {
@@ -2932,6 +3452,12 @@ impl ReStemApp {
         self.strip_brackets = false;
         self.clean_release_tags = false;
         self.swap_delimiter.clear();
+        self.num_style = NumStyle::Digits;
+        self.condition_mode = ConditionMode::None;
+        self.condition_arg.clear();
+        self.normalize_yo_e = false;
+        self.date_in_name_shift_days = 0;
+        self.date_in_name_reformat = false;
         for p in &mut self.panes {
             p.status_filter = StatusFilter::All;
             p.manual_overrides.clear();
@@ -2940,7 +3466,25 @@ impl ReStemApp {
         self.recalculate_all_panes();
     }
 
+    fn push_input_history(hist: &mut Vec<String>, val: &str) {
+        let trimmed = val.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        hist.retain(|x| x != trimmed);
+        hist.insert(0, trimmed.to_string());
+        if hist.len() > 10 {
+            hist.truncate(10);
+        }
+    }
+
     fn apply_rename(&mut self, ctx: &egui::Context) {
+        Self::push_input_history(&mut self.hist_find, &self.find_str);
+        Self::push_input_history(&mut self.hist_replace, &self.replace_str);
+        Self::push_input_history(&mut self.hist_prefix, &self.prefix);
+        Self::push_input_history(&mut self.hist_suffix, &self.suffix);
+        self.save_session();
+
         let active_idx = self.active_pane;
         match execute_rename_batch(&self.panes[active_idx].preview_rows, self.lang) {
             Ok(batch) => {
@@ -3068,8 +3612,11 @@ impl ReStemApp {
         let wants_kb = ctx.wants_keyboard_input();
 
         ctx.input(|i| {
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Num2) {
+            if self.hotkeys.dual_pane.matches(i) {
                 flags.toggle_dual = true;
+            }
+            if self.hotkeys.quick_view.matches(i) && !wants_kb {
+                flags.toggle_quick_view = true;
             }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::R) {
                 flags.reload = true;
@@ -3083,10 +3630,13 @@ impl ReStemApp {
             if i.modifiers.ctrl && i.key_pressed(egui::Key::D) {
                 flags.toggle_bookmark = true;
             }
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::M) {
+            if self.hotkeys.mask.matches(i) && !wants_kb {
                 flags.open_mask = true;
             }
-            if i.modifiers.ctrl && (i.key_pressed(egui::Key::P) || i.key_pressed(egui::Key::K)) {
+            if (self.hotkeys.cmd_palette.matches(i)
+                || (i.modifiers.ctrl && i.key_pressed(egui::Key::K)))
+                && !wants_kb
+            {
                 flags.open_cmd_palette = true;
             }
             if i.modifiers.alt && i.modifiers.shift && i.key_pressed(egui::Key::Enter) {
@@ -3106,12 +3656,10 @@ impl ReStemApp {
                     flags.clip_paste = true;
                 }
             }
-            if i.key_pressed(egui::Key::F3) && !wants_kb {
-                if i.modifiers.shift {
-                    flags.open_diff = true;
-                } else {
-                    flags.view = true;
-                }
+            if self.hotkeys.diff.matches(i) && !wants_kb {
+                flags.open_diff = true;
+            } else if self.hotkeys.lister.matches(i) && !wants_kb {
+                flags.view = true;
             }
             if i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft) {
                 flags.history_back = true;
@@ -3119,13 +3667,13 @@ impl ReStemApp {
             if i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight) {
                 flags.history_forward = true;
             }
-            if i.modifiers.alt && i.key_pressed(egui::Key::F7) {
+            if self.hotkeys.search.matches(i) && !wants_kb {
                 flags.open_search = true;
             }
-            if i.modifiers.alt && i.key_pressed(egui::Key::F5) && !wants_kb {
+            if self.hotkeys.pack.matches(i) && !wants_kb {
                 flags.zip_pack = true;
             }
-            if i.modifiers.alt && i.key_pressed(egui::Key::F9) && !wants_kb {
+            if self.hotkeys.unpack.matches(i) && !wants_kb {
                 flags.zip_unpack = true;
             }
             if i.key_pressed(egui::Key::F5) && !i.modifiers.alt {
@@ -3138,7 +3686,7 @@ impl ReStemApp {
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) && !wants_kb {
                 flags.undo = true;
             }
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Enter) && !wants_kb {
+            if self.hotkeys.apply.matches(i) && !wants_kb {
                 flags.apply = true;
             }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::O) {
@@ -3206,16 +3754,18 @@ impl ReStemApp {
     fn handle_drag_and_drop(&mut self, ctx: &egui::Context) {
         let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped_files.is_empty() {
-            if let Some(dropped_path) = dropped_files.into_iter().find_map(|f| f.path) {
-                let target_dir = if dropped_path.is_dir() {
-                    Some(dropped_path)
-                } else {
-                    dropped_path.parent().map(|p| p.to_path_buf())
-                };
-
-                if let Some(dir) = target_dir {
+            let paths: Vec<PathBuf> = dropped_files.into_iter().filter_map(|f| f.path).collect();
+            if paths.len() == 1 && paths[0].is_dir() {
+                let target_pane = self.active_pane;
+                self.open_dir_in_pane(target_pane, paths[0].clone(), ctx);
+                self.dropped_files_pending = None;
+            } else if !paths.is_empty() {
+                if let Some(first_dir) = paths.iter().find(|p| p.is_dir()) {
                     let target_pane = self.active_pane;
-                    self.open_dir_in_pane(target_pane, dir, ctx);
+                    self.open_dir_in_pane(target_pane, first_dir.clone(), ctx);
+                    self.dropped_files_pending = None;
+                } else if let Some(parent) = paths[0].parent().map(|p| p.to_path_buf()) {
+                    self.dropped_files_pending = Some((paths, parent));
                 }
             }
         }
@@ -3249,6 +3799,7 @@ struct ShortcutFlags {
     undo: bool,
     apply: bool,
     toggle_dual: bool,
+    toggle_quick_view: bool,
     switch_pane: bool,
     swap_panes: bool,
     mirror_pane: bool,
@@ -3325,6 +3876,7 @@ fn render_file_pane_ui(
     use_diff: bool,
     organize_enabled: bool,
     compare_active: bool,
+    show_ext_col: bool,
     drives: &[PathBuf],
     selected_path: &Option<PathBuf>,
     editing_row_path: &Option<PathBuf>,
@@ -3555,6 +4107,10 @@ fn render_file_pane_ui(
                 .column(Column::exact(32.0))
                 .column(Column::initial(if dual_pane { 76.0 } else { 95.0 }).resizable(true));
 
+            if show_ext_col {
+                tb = tb.column(Column::initial(58.0).resizable(true));
+            }
+
             if show_rename_cols {
                 tb = tb
                     .column(Column::initial(if dual_pane { 170.0 } else { 215.0 }).resizable(true))
@@ -3583,6 +4139,17 @@ fn render_file_pane_ui(
                         actions.clicked_sort_col = Some(SortField::Extension);
                     }
                 });
+                if show_ext_col {
+                    header.col(|ui| {
+                        if ui
+                            .button(egui::RichText::new(".ext").strong())
+                            .clicked()
+                        {
+                            actions.make_active = true;
+                            actions.clicked_sort_col = Some(SortField::Extension);
+                        }
+                    });
+                }
                 header.col(|ui| {
                     if ui.button(egui::RichText::new(col_orig_title).strong()).clicked() {
                         actions.make_active = true;
@@ -3694,12 +4261,32 @@ fn render_file_pane_ui(
                         }
                     });
 
+                    if show_ext_col {
+                        row.col(|ui| {
+                            if item.is_dir {
+                                ui.weak("DIR");
+                            } else {
+                                let ext = item
+                                    .old_name
+                                    .rsplit_once('.')
+                                    .map(|(_, e)| e.to_ascii_lowercase())
+                                    .unwrap_or_default();
+                                if ext.is_empty() {
+                                    ui.weak("—");
+                                } else {
+                                    ui.weak(format!(".{}", ext));
+                                }
+                            }
+                        });
+                    }
+
                     row.col(|ui| {
                         let cmp_prefix = match cmp_status {
                             Some(CompareStatus::Unique) => "★ ",
                             Some(CompareStatus::Newer) => "▲ ",
                             Some(CompareStatus::Older) => "▼ ",
                             Some(CompareStatus::DiffSize) => "≠ ",
+                            Some(CompareStatus::DiffContent) => "≠ ",
                             _ => "",
                         };
                         let cmp_color = match cmp_status {
@@ -3719,6 +4306,7 @@ fn render_file_pane_ui(
                                 egui::Color32::from_rgb(185, 105, 10)
                             }),
                             Some(CompareStatus::DiffSize) => Some(egui::Color32::from_rgb(230, 115, 70)),
+                            Some(CompareStatus::DiffContent) => Some(egui::Color32::from_rgb(235, 75, 75)),
                             _ => None,
                         };
 
@@ -4061,6 +4649,369 @@ fn render_photo_meta_lines(ui: &mut egui::Ui, meta: &photo_meta::PhotoMeta, lang
     }
 }
 
+fn syntax_token_color(kind: SyntaxTokenKind, is_dark: bool) -> egui::Color32 {
+    match kind {
+        SyntaxTokenKind::Normal => {
+            if is_dark {
+                egui::Color32::from_gray(220)
+            } else {
+                egui::Color32::from_gray(35)
+            }
+        }
+        SyntaxTokenKind::Keyword => {
+            if is_dark {
+                egui::Color32::from_rgb(195, 135, 255)
+            } else {
+                egui::Color32::from_rgb(145, 35, 185)
+            }
+        }
+        SyntaxTokenKind::String => {
+            if is_dark {
+                egui::Color32::from_rgb(145, 220, 125)
+            } else {
+                egui::Color32::from_rgb(25, 135, 45)
+            }
+        }
+        SyntaxTokenKind::Comment => {
+            if is_dark {
+                egui::Color32::from_rgb(120, 135, 150)
+            } else {
+                egui::Color32::from_rgb(120, 128, 138)
+            }
+        }
+        SyntaxTokenKind::Number => {
+            if is_dark {
+                egui::Color32::from_rgb(245, 175, 95)
+            } else {
+                egui::Color32::from_rgb(195, 95, 10)
+            }
+        }
+        SyntaxTokenKind::Key => {
+            if is_dark {
+                egui::Color32::from_rgb(95, 195, 245)
+            } else {
+                egui::Color32::from_rgb(15, 105, 185)
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_preview_panel_body(
+    ui: &mut egui::Ui,
+    preview_state: &PreviewState,
+    selected_path: &Option<PathBuf>,
+    lang: Lang,
+    is_dark: bool,
+    large_mode: bool,
+    nav_folder: &mut Option<PathBuf>,
+    open_sys: &mut Option<PathBuf>,
+    open_lister: &mut Option<PathBuf>,
+    trash_item: &mut Option<PathBuf>,
+) {
+    let max_img_h = if large_mode { 360.0 } else { 175.0 };
+    let max_txt_h = if large_mode { 420.0 } else { 150.0 };
+
+    match preview_state {
+        PreviewState::Empty => {
+            ui.label(lang.tr(
+                "Кликните по имени в таблице для превью (двойной клик — открыть файл).",
+                "Click an item to preview (double-click to open file).",
+            ));
+        }
+        PreviewState::Folder { name, items_count } => {
+            ui.strong(format!("📁 {}", name));
+            ui.label(match lang {
+                Lang::Ru => format!("Объектов внутри: {}", items_count),
+                Lang::En => format!("Items inside: {}", items_count),
+            });
+            if let Some(sel) = selected_path {
+                if ui
+                    .button(lang.tr("📂 Войти в эту папку", "📂 Open this folder"))
+                    .clicked()
+                {
+                    *nav_folder = Some(sel.clone());
+                }
+            }
+        }
+        PreviewState::Image {
+            name,
+            texture,
+            meta,
+            tex_size,
+        } => {
+            ui.strong(format!("🖼 {}", name));
+            render_photo_meta_lines(ui, meta, lang);
+            let max_w = ui.available_width().max(80.0);
+            let scale = (max_w / tex_size.x).min(max_img_h / tex_size.y).min(1.0);
+            let draw_size = *tex_size * scale;
+            let (rect, _) = ui.allocate_exact_size(draw_size, egui::Sense::hover());
+            ui.painter().image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+        PreviewState::PhotoMetaOnly {
+            name,
+            ext_upper,
+            meta,
+        } => {
+            ui.strong(format!("📷 {}", name));
+            ui.weak(format!("{} (EXIF)", ext_upper));
+            render_photo_meta_lines(ui, meta, lang);
+        }
+        PreviewState::Video {
+            name,
+            info,
+            size_bytes,
+            thumb,
+            loading_thumb,
+        } => {
+            ui.strong(format!("🎬 {}", name));
+            if let Some((tex, tex_size)) = thumb {
+                let max_w = ui.available_width().max(80.0);
+                let vid_h = if large_mode { 280.0 } else { 155.0 };
+                let scale = (max_w / tex_size.x).min(vid_h / tex_size.y).min(1.0);
+                let draw_size = *tex_size * scale;
+                let (rect, _) = ui.allocate_exact_size(draw_size, egui::Sense::hover());
+                ui.painter().image(
+                    tex.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            } else if *loading_thumb {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.weak(lang.tr(
+                        "Загрузка кадра (ffmpeg)...",
+                        "Extracting video frame (ffmpeg)...",
+                    ));
+                });
+            }
+            if let Some((w, h)) = info.dimensions() {
+                let res_lbl = info
+                    .resolution_label()
+                    .map(|r| format!(" ({})", r))
+                    .unwrap_or_default();
+                let hdr_lbl = info
+                    .hdr
+                    .as_ref()
+                    .map(|h| format!(" • {}", h))
+                    .unwrap_or_default();
+                ui.label(format!("{} × {} px{}{}", w, h, res_lbl, hdr_lbl));
+            }
+            let mut video_parts = Vec::new();
+            if let Some(vc) = &info.video_codec {
+                video_parts.push(vc.clone());
+            }
+            if let Some(fps) = info.fps_tag() {
+                video_parts.push(fps);
+            }
+            if !video_parts.is_empty() {
+                ui.label(format!("{}: {}", lang.tr("Видео", "Video"), video_parts.join(" • ")));
+            }
+            let mut audio_parts = Vec::new();
+            if let Some(ac) = &info.audio_codec {
+                audio_parts.push(ac.clone());
+            }
+            if let Some(ch) = info.audio_channels_tag() {
+                audio_parts.push(ch);
+            }
+            if !audio_parts.is_empty() {
+                ui.label(format!("{}: {}", lang.tr("Аудио", "Audio"), audio_parts.join(" • ")));
+            }
+            let mut meta_parts = Vec::new();
+            if let Some(dur) = info.duration_display() {
+                meta_parts.push(format!("⏱ {}", dur));
+            }
+            if let Some(br) = info.bitrate_tag() {
+                meta_parts.push(br);
+            } else if *size_bytes > 0 {
+                meta_parts.push(ReStemApp::format_size(*size_bytes, false));
+            }
+            if !meta_parts.is_empty() {
+                ui.label(meta_parts.join("  •  "));
+            }
+            if let Some(rd) = &info.recorded_date {
+                ui.weak(format!("📅 {}: {}", lang.tr("Дата записи", "Recorded"), rd));
+            }
+            let cont = info.container.as_deref().unwrap_or("Video");
+            ui.weak(format!(
+                "{}: {} ({})",
+                lang.tr("Контейнер", "Container"),
+                cont,
+                info.source.label()
+            ));
+        }
+        PreviewState::Audio {
+            name,
+            info,
+            size_bytes,
+            cover,
+        } => {
+            ui.strong(format!("🎵 {}", name));
+            if let Some((tex, tex_size)) = cover {
+                let max_w = ui.available_width().max(80.0);
+                let aud_h = if large_mode { 260.0 } else { 150.0 };
+                let scale = (max_w / tex_size.x).min(aud_h / tex_size.y).min(1.0);
+                let draw_size = *tex_size * scale;
+                let (rect, _) = ui.allocate_exact_size(draw_size, egui::Sense::hover());
+                ui.painter().image(
+                    tex.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            if info.artist.is_some() || info.title.is_some() {
+                ui.label(format!(
+                    "{} — {}",
+                    info.artist.as_deref().unwrap_or("?"),
+                    info.title.as_deref().unwrap_or("?")
+                ));
+            }
+            let mut alb_parts = Vec::new();
+            if let Some(al) = &info.album {
+                alb_parts.push(al.clone());
+            }
+            if let Some(y) = &info.year {
+                alb_parts.push(y.clone());
+            }
+            if let Some(tr) = info.track_tag() {
+                alb_parts.push(format!("#{}", tr));
+            }
+            if !alb_parts.is_empty() {
+                ui.weak(alb_parts.join("  •  "));
+            }
+            if let Some(g) = &info.genre {
+                ui.weak(format!("{}: {}", lang.tr("Жанр", "Genre"), g));
+            }
+            let mut tech = Vec::new();
+            if let Some(dur) = info.duration_display() {
+                tech.push(format!("⏱ {}", dur));
+            }
+            if let Some(br) = info.bitrate_tag() {
+                tech.push(br);
+            }
+            if let Some(sr) = info.sample_rate_tag() {
+                tech.push(sr);
+            }
+            if let Some(fmt) = &info.format {
+                tech.push(fmt.clone());
+            } else if *size_bytes > 0 {
+                tech.push(ReStemApp::format_size(*size_bytes, false));
+            }
+            if !tech.is_empty() {
+                ui.label(tech.join(" • "));
+            }
+        }
+        PreviewState::Document {
+            name,
+            ext_upper,
+            meta,
+        } => {
+            ui.strong(format!("📄 {}", name));
+            ui.weak(format!("{} (Doc)", ext_upper));
+            if let Some(t) = &meta.title {
+                ui.label(format!("{}: {}", lang.tr("Заголовок", "Title"), t));
+            }
+            if let Some(a) = &meta.author {
+                ui.weak(format!("{}: {}", lang.tr("Автор", "Author"), a));
+            }
+            if let Some(p) = meta.pages {
+                ui.weak(format!("{}: {}", lang.tr("Страниц", "Pages"), p));
+            }
+            if meta.title.is_none() && meta.author.is_none() && meta.pages.is_none() {
+                ui.weak(lang.tr("Метаданные документа не найдены.", "No document metadata found."));
+            }
+        }
+        PreviewState::Archive {
+            name,
+            total_entries,
+            entries,
+        } => {
+            ui.strong(format!("🗜 {}", name));
+            ui.weak(match lang {
+                Lang::Ru => format!("Объектов в архиве: {}", total_entries),
+                Lang::En => format!("Archive entries: {}", total_entries),
+            });
+            egui::ScrollArea::vertical()
+                .id_salt(if large_mode { "qv_zip_scroll" } else { "zip_preview_scroll" })
+                .max_height(if large_mode { 300.0 } else { 130.0 })
+                .show(ui, |ui| {
+                    for item_name in entries {
+                        ui.weak(item_name);
+                    }
+                });
+        }
+        PreviewState::Text {
+            name,
+            content,
+            truncated,
+        } => {
+            ui.strong(format!("📄 {}", name));
+            if *truncated {
+                ui.weak(lang.tr("Первые 4 КБ текста:", "First 4 KB of text:"));
+            }
+            let ext_lower = name
+                .rsplit_once('.')
+                .map(|(_, e)| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            let do_hl = lister_ops::is_syntax_highlight_ext(&ext_lower);
+            egui::ScrollArea::vertical()
+                .id_salt(if large_mode { "qv_txt_scroll" } else { "text_preview_scroll" })
+                .max_height(max_txt_h)
+                .show(ui, |ui| {
+                    if do_hl {
+                        let mut job = egui::text::LayoutJob::default();
+                        let font_id = egui::FontId::monospace(12.5);
+                        for (li, line) in content.lines().take(if large_mode { 160 } else { 80 }).enumerate() {
+                            if li > 0 {
+                                job.append("\n", 0.0, egui::TextFormat::simple(font_id.clone(), egui::Color32::GRAY));
+                            }
+                            for (kind, tok) in lister_ops::highlight_line(line, &ext_lower) {
+                                let col = syntax_token_color(kind, is_dark);
+                                job.append(&tok, 0.0, egui::TextFormat::simple(font_id.clone(), col));
+                            }
+                        }
+                        ui.add(egui::Label::new(job).wrap());
+                    } else {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(content).monospace().size(12.5))
+                                .wrap(),
+                        );
+                    }
+                });
+        }
+        PreviewState::BinaryOrOther { name, info } => {
+            ui.strong(format!("📄 {}", name));
+            ui.label(info);
+        }
+    }
+
+    if let Some(sel_path) = selected_path {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(lang.tr("🚀 Открыть", "🚀 Open")).clicked() {
+                *open_sys = Some(sel_path.clone());
+            }
+            if sel_path.is_file()
+                && ui
+                    .button(lang.tr("👁 Lister (F3)", "👁 Lister (F3)"))
+                    .clicked()
+            {
+                *open_lister = Some(sel_path.clone());
+            }
+            if ui.button(lang.tr("🗑 В Корзину", "🗑 Trash")).clicked() {
+                *trash_item = Some(sel_path.clone());
+            }
+        });
+    }
+}
+
 impl eframe::App for ReStemApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background_tasks(ctx);
@@ -4087,6 +5038,17 @@ impl eframe::App for ReStemApp {
 
         if kb.toggle_dual {
             self.toggle_dual_pane(ctx);
+        }
+        if kb.toggle_quick_view {
+            if !self.dual_pane {
+                self.dual_pane = true;
+                self.quick_view = true;
+                if let Some(dir) = self.panes[0].current_dir.clone() {
+                    self.open_dir_in_pane(1, dir, ctx);
+                }
+            } else {
+                self.quick_view = !self.quick_view;
+            }
         }
         if kb.switch_pane && self.dual_pane {
             self.active_pane = self.opposite_idx();
@@ -4343,7 +5305,27 @@ impl eframe::App for ReStemApp {
                         Lang::En => format!("Selected items: {}", checked_count),
                     });
                     ui.weak(format!("{}: {}", lang.tr("Папка", "Target folder"), opp_dir.display()));
-                    ui.label(lang.tr("Имя ZIP-архива:", "Archive filename:"));
+                    ui.horizontal(|ui| {
+                        ui.label(lang.tr("Формат:", "Format:"));
+                        if ui.radio_value(&mut self.zip_pack_targz, false, "ZIP (.zip)").clicked() {
+                            if self.zip_pack_name.to_lowercase().ends_with(".tar.gz") {
+                                let base = &self.zip_pack_name[..self.zip_pack_name.len() - 7];
+                                self.zip_pack_name = format!("{}.zip", base);
+                            } else if self.zip_pack_name.to_lowercase().ends_with(".tgz") {
+                                let base = &self.zip_pack_name[..self.zip_pack_name.len() - 4];
+                                self.zip_pack_name = format!("{}.zip", base);
+                            }
+                        }
+                        if ui.radio_value(&mut self.zip_pack_targz, true, "TAR.GZ (.tar.gz)").clicked() {
+                            if self.zip_pack_name.to_lowercase().ends_with(".zip") {
+                                let base = &self.zip_pack_name[..self.zip_pack_name.len() - 4];
+                                self.zip_pack_name = format!("{}.tar.gz", base);
+                            } else if !self.zip_pack_name.to_lowercase().ends_with(".tar.gz") {
+                                self.zip_pack_name.push_str(".tar.gz");
+                            }
+                        }
+                    });
+                    ui.label(lang.tr("Имя архива:", "Archive filename:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.zip_pack_name)
                             .desired_width(f32::INFINITY),
@@ -4361,10 +5343,18 @@ impl eframe::App for ReStemApp {
 
             if start_pack {
                 let mut fname = self.zip_pack_name.trim().to_string();
+                let low = fname.to_lowercase();
                 if fname.is_empty() {
-                    fname = "archive.zip".to_string();
-                }
-                if !fname.to_lowercase().ends_with(".zip") {
+                    fname = if self.zip_pack_targz {
+                        "archive.tar.gz".to_string()
+                    } else {
+                        "archive.zip".to_string()
+                    };
+                } else if self.zip_pack_targz {
+                    if !low.ends_with(".tar.gz") && !low.ends_with(".tgz") {
+                        fname.push_str(".tar.gz");
+                    }
+                } else if !low.ends_with(".zip") {
                     fname.push_str(".zip");
                 }
                 let zip_path = opp_dir.join(fname);
@@ -4619,30 +5609,92 @@ impl eframe::App for ReStemApp {
                             });
                         }
                         TimeModalTab::Id3Tags => {
-                            ui.weak(lang.tr(
-                                "Заполните нужные поля (пустые поля сохранят текущие теги каждого MP3):",
-                                "Fill fields to update (blank fields preserve existing MP3 tags):",
-                            ));
-                            egui::Grid::new("id3_edit_grid").num_columns(2).show(ui, |ui| {
-                                ui.label(lang.tr("Название (Title):", "Title:"));
-                                ui.text_edit_singleline(&mut self.id3_title);
-                                ui.end_row();
-                                ui.label(lang.tr("Исполнитель (Artist):", "Artist:"));
-                                ui.text_edit_singleline(&mut self.id3_artist);
-                                ui.end_row();
-                                ui.label(lang.tr("Альбом (Album):", "Album:"));
-                                ui.text_edit_singleline(&mut self.id3_album);
-                                ui.end_row();
-                                ui.label(lang.tr("Год (Year):", "Year:"));
-                                ui.text_edit_singleline(&mut self.id3_year);
-                                ui.end_row();
-                                ui.label(lang.tr("Трек (Track):", "Track:"));
-                                ui.text_edit_singleline(&mut self.id3_track);
-                                ui.end_row();
-                                ui.label(lang.tr("Жанр (Genre):", "Genre:"));
-                                ui.text_edit_singleline(&mut self.id3_genre);
-                                ui.end_row();
+                            ui.horizontal(|ui| {
+                                ui.radio_value(
+                                    &mut self.id3_from_fn_mode,
+                                    false,
+                                    lang.tr("✏ Заполнить вручную", "✏ Manual fields"),
+                                );
+                                ui.radio_value(
+                                    &mut self.id3_from_fn_mode,
+                                    true,
+                                    lang.tr("📥 Из имени файла → ID3", "📥 Parse Filename → ID3"),
+                                );
                             });
+                            ui.add_space(4.0);
+                            if self.id3_from_fn_mode {
+                                ui.weak(lang.tr(
+                                    "Шаблон тегов: {track}, {artist}, {title}, {album}, {year}, {genre}, {ignore}",
+                                    "Pattern placeholders: {track}, {artist}, {title}, {album}, {year}, {genre}, {ignore}",
+                                ));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.id3_fn_pattern)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    for pat in [
+                                        "{track}. {artist} - {title}",
+                                        "{artist} - {title}",
+                                        "{track} - {title} ({year})",
+                                        "{artist} - {album} - {track} - {title}",
+                                    ] {
+                                        if ui.small_button(pat).clicked() {
+                                            self.id3_fn_pattern = pat.to_string();
+                                        }
+                                    }
+                                });
+                                if let Some(sample_row) = self
+                                    .active()
+                                    .preview_rows
+                                    .iter()
+                                    .find(|r| r.included && !r.is_dir && r.old_name.to_lowercase().ends_with(".mp3"))
+                                {
+                                    let stem = sample_row
+                                        .old_path
+                                        .file_stem()
+                                        .map(|s| s.to_string_lossy().to_string())
+                                        .unwrap_or_default();
+                                    if let Some(p) = audio_info::parse_tags_from_filename(&stem, &self.id3_fn_pattern) {
+                                        ui.colored_label(
+                                            egui::Color32::from_rgb(55, 195, 145),
+                                            format!(
+                                                "{}: track={:?} artist={:?} title={:?} album={:?} year={:?}",
+                                                sample_row.old_name, p.track, p.artist, p.title, p.album, p.year
+                                            ),
+                                        );
+                                    } else {
+                                        ui.colored_label(
+                                            egui::Color32::from_rgb(235, 150, 75),
+                                            format!("{}: {}", sample_row.old_name, lang.tr("шаблон не совпал", "pattern did not match")),
+                                        );
+                                    }
+                                }
+                            } else {
+                                ui.weak(lang.tr(
+                                    "Заполните нужные поля (пустые поля сохранят текущие теги каждого MP3):",
+                                    "Fill fields to update (blank fields preserve existing MP3 tags):",
+                                ));
+                                egui::Grid::new("id3_edit_grid").num_columns(2).show(ui, |ui| {
+                                    ui.label(lang.tr("Название (Title):", "Title:"));
+                                    ui.text_edit_singleline(&mut self.id3_title);
+                                    ui.end_row();
+                                    ui.label(lang.tr("Исполнитель (Artist):", "Artist:"));
+                                    ui.text_edit_singleline(&mut self.id3_artist);
+                                    ui.end_row();
+                                    ui.label(lang.tr("Альбом (Album):", "Album:"));
+                                    ui.text_edit_singleline(&mut self.id3_album);
+                                    ui.end_row();
+                                    ui.label(lang.tr("Год (Year):", "Year:"));
+                                    ui.text_edit_singleline(&mut self.id3_year);
+                                    ui.end_row();
+                                    ui.label(lang.tr("Трек (Track):", "Track:"));
+                                    ui.text_edit_singleline(&mut self.id3_track);
+                                    ui.end_row();
+                                    ui.label(lang.tr("Жанр (Genre):", "Genre:"));
+                                    ui.text_edit_singleline(&mut self.id3_genre);
+                                    ui.end_row();
+                                });
+                            }
                         }
                     }
 
@@ -4781,15 +5833,38 @@ impl eframe::App for ReStemApp {
                 let mut ok_cnt = 0usize;
                 let mut err_first: Option<String> = None;
                 for p in mp3_targets {
-                    match audio_info::write_mp3_id3v23(
-                        &p,
-                        non_empty(&self.id3_title),
-                        non_empty(&self.id3_artist),
-                        non_empty(&self.id3_album),
-                        non_empty(&self.id3_year),
-                        non_empty(&self.id3_track),
-                        non_empty(&self.id3_genre),
-                    ) {
+                    let res = if self.id3_from_fn_mode {
+                        let stem = p
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        if let Some(parsed) =
+                            audio_info::parse_tags_from_filename(&stem, &self.id3_fn_pattern)
+                        {
+                            audio_info::write_mp3_id3v23(
+                                &p,
+                                parsed.title.as_deref(),
+                                parsed.artist.as_deref(),
+                                parsed.album.as_deref(),
+                                parsed.year.as_deref(),
+                                parsed.track.as_deref(),
+                                parsed.genre.as_deref(),
+                            )
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        audio_info::write_mp3_id3v23(
+                            &p,
+                            non_empty(&self.id3_title),
+                            non_empty(&self.id3_artist),
+                            non_empty(&self.id3_album),
+                            non_empty(&self.id3_year),
+                            non_empty(&self.id3_track),
+                            non_empty(&self.id3_genre),
+                        )
+                    };
+                    match res {
                         Ok(()) => ok_cnt += 1,
                         Err(e) => {
                             if err_first.is_none() {
@@ -4861,6 +5936,10 @@ impl eframe::App for ReStemApp {
                                 &mut self.lister.show_line_numbers,
                                 lang.tr("Номера строк", "Line #"),
                             );
+                            ui.checkbox(
+                                &mut self.lister.syntax_highlight,
+                                lang.tr("🎨 Подсветка кода", "🎨 Syntax HL"),
+                            );
                             ui.separator();
                             ui.label("🔍");
                             ui.add(
@@ -4908,6 +5987,15 @@ impl eframe::App for ReStemApp {
                                         Lang::En => format!("Matching lines: {}", match_cnt),
                                     });
                                 }
+                                let ext_lower = self
+                                    .lister
+                                    .path
+                                    .as_ref()
+                                    .and_then(|p| p.extension())
+                                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                                    .unwrap_or_default();
+                                let use_hl = self.lister.syntax_highlight
+                                    && lister_ops::is_syntax_highlight_ext(&ext_lower);
                                 egui::ScrollArea::both()
                                     .id_salt("lister_text_scroll")
                                     .auto_shrink([false, false])
@@ -4915,20 +6003,51 @@ impl eframe::App for ReStemApp {
                                         for idx in row_range {
                                             let Some(line) = lines.get(idx) else { continue };
                                             let is_hit = !q.is_empty() && line.to_ascii_lowercase().contains(&q);
-                                            let disp = if self.lister.show_line_numbers {
-                                                format!("{:>5} | {}", idx + 1, line)
-                                            } else {
-                                                (*line).to_string()
-                                            };
-                                            let mut rt = egui::RichText::new(disp).monospace().size(13.0);
-                                            if is_hit {
-                                                rt = rt.background_color(if is_dark {
-                                                    egui::Color32::from_rgb(80, 75, 20)
+                                            if use_hl {
+                                                let mut job = egui::text::LayoutJob::default();
+                                                let font_id = egui::FontId::monospace(13.0);
+                                                let hit_bg = if is_hit {
+                                                    if is_dark {
+                                                        egui::Color32::from_rgb(80, 75, 20)
+                                                    } else {
+                                                        egui::Color32::from_rgb(255, 242, 165)
+                                                    }
                                                 } else {
-                                                    egui::Color32::from_rgb(255, 242, 165)
-                                                });
+                                                    egui::Color32::TRANSPARENT
+                                                };
+                                                if self.lister.show_line_numbers {
+                                                    let mut fmt_ln = egui::TextFormat::simple(
+                                                        font_id.clone(),
+                                                        egui::Color32::from_gray(125),
+                                                    );
+                                                    fmt_ln.background = hit_bg;
+                                                    job.append(&format!("{:>5} | ", idx + 1), 0.0, fmt_ln);
+                                                }
+                                                for (kind, tok) in lister_ops::highlight_line(line, &ext_lower) {
+                                                    let mut fmt = egui::TextFormat::simple(
+                                                        font_id.clone(),
+                                                        syntax_token_color(kind, is_dark),
+                                                    );
+                                                    fmt.background = hit_bg;
+                                                    job.append(&tok, 0.0, fmt);
+                                                }
+                                                ui.label(job);
+                                            } else {
+                                                let disp = if self.lister.show_line_numbers {
+                                                    format!("{:>5} | {}", idx + 1, line)
+                                                } else {
+                                                    (*line).to_string()
+                                                };
+                                                let mut rt = egui::RichText::new(disp).monospace().size(13.0);
+                                                if is_hit {
+                                                    rt = rt.background_color(if is_dark {
+                                                        egui::Color32::from_rgb(80, 75, 20)
+                                                    } else {
+                                                        egui::Color32::from_rgb(255, 242, 165)
+                                                    });
+                                                }
+                                                ui.label(rt);
                                             }
-                                            ui.label(rt);
                                         }
                                     });
                             }
@@ -5576,6 +6695,7 @@ impl eframe::App for ReStemApp {
 
                     let mut commands: Vec<(&'static str, String)> = vec![
                         ("dual", lang.tr("◫ Переключить 2 панели (Ctrl+2)", "◫ Toggle Dual Pane (Ctrl+2)").to_string()),
+                        ("quick_view", lang.tr("👁 Быстрый просмотр (Ctrl+Q)", "👁 Quick View (Ctrl+Q)").to_string()),
                         ("apply", lang.tr("✔ Применить переименование (Ctrl+Enter)", "✔ Apply Rename (Ctrl+Enter)").to_string()),
                         ("undo", lang.tr("↺ Откат переименования (Ctrl+Z)", "↺ Undo Rename (Ctrl+Z)").to_string()),
                         ("lister", lang.tr("👁 Открыть Lister F3", "👁 Open Lister F3").to_string()),
@@ -5584,13 +6704,18 @@ impl eframe::App for ReStemApp {
                         ("sync", lang.tr("⚡ Синхронизация и Зеркало папок", "⚡ Folder Sync & Mirror").to_string()),
                         ("sizes", lang.tr("📊 Посчитать размеры папок (Alt+Shift+Enter)", "📊 Calculate Folder Sizes").to_string()),
                         ("hashes", lang.tr("🔐 Менеджер хешей CRC32 / SHA-256", "🔐 Hash & Checksum Manager").to_string()),
-                        ("dups", lang.tr("🧬 Поиск дубликатов файлов", "🧬 Duplicate File Finder").to_string()),
+                        ("dups", lang.tr("🧬 Дубликаты и похожие фото", "🧬 Duplicates & Similar Photos").to_string()),
+                        ("img_conv", lang.tr("🖼 Конвертер фото и ресайз", "🖼 Batch Image Converter & Resize").to_string()),
+                        ("split", lang.tr("✂ Разбить / Склеить файлы", "✂ Split / Combine Large Files").to_string()),
+                        ("ext_edit", lang.tr("✏ Редактор имён (внешний .txt)", "✏ External Name Editor").to_string()),
+                        ("watch", lang.tr("👁 Мониторинг папки (Watch Mode)", "👁 Watch Folder Mode").to_string()),
+                        ("hotkeys", lang.tr("⌨ Настройка горячих клавиш", "⌨ Customize Hotkeys").to_string()),
                         ("search", lang.tr("🔍 Поиск файлов (Alt+F7)", "🔍 Search Files (Alt+F7)").to_string()),
                         ("mask", lang.tr("🎯 Выделение по маске (Ctrl+M)", "🎯 Select by Mask (Ctrl+M)").to_string()),
                         ("invert", lang.tr("☑ Инвертировать выделение", "☑ Invert Selection").to_string()),
                         ("same_ext", lang.tr("📄 Выделить с тем же расширением (Alt+=)", "📄 Select Same Extension").to_string()),
                         ("dates", lang.tr("🕒 Даты, Атрибуты и ID3-теги", "🕒 Dates, Attributes & MP3 ID3").to_string()),
-                        ("zip_pack", lang.tr("🗜 Упаковать в ZIP (Alt+F5)", "🗜 Pack to ZIP (Alt+F5)").to_string()),
+                        ("zip_pack", lang.tr("🗜 Упаковать в ZIP / TAR.GZ (Alt+F5)", "🗜 Pack to ZIP / TAR.GZ (Alt+F5)").to_string()),
                         ("term", lang.tr(">_ Открыть терминал в папке", ">_ Open Terminal Here").to_string()),
                         ("csv", lang.tr("📄 Экспорт таблицы в CSV", "📄 Export Preview CSV").to_string()),
                         ("frules", lang.tr("📁 Настроить автопресеты папок", "📁 Folder Preset Rules").to_string()),
@@ -5645,6 +6770,22 @@ impl eframe::App for ReStemApp {
                 } else {
                     match cid.as_str() {
                         "dual" => self.toggle_dual_pane(ctx),
+                        "quick_view" => {
+                            if !self.dual_pane {
+                                self.toggle_dual_pane(ctx);
+                            }
+                            self.quick_view = !self.quick_view;
+                        }
+                        "img_conv" => self.img_conv_modal_open = true,
+                        "split" => self.split_modal_open = true,
+                        "ext_edit" => self.start_external_editor_for_active(),
+                        "watch" => {
+                            if self.watch_dir.is_none() {
+                                self.watch_dir = self.active().current_dir.clone();
+                            }
+                            self.watch_modal_open = true;
+                        }
+                        "hotkeys" => self.hotkeys_modal_open = true,
                         "apply" => trigger_apply = true,
                         "undo" => trigger_undo = true,
                         "lister" => {
@@ -6139,162 +7280,304 @@ impl eframe::App for ReStemApp {
             }
         }
 
-        // --- МОДАЛЬНОЕ ОКНО: ПОИСК ДУБЛИКАТОВ ---
+        // --- МОДАЛЬНОЕ ОКНО: ПОИСК ДУБЛИКАТОВ И ПОХОЖИХ ФОТО ---
         if self.show_duplicates_modal {
             let mut open = true;
             let mut trash_dups_now = false;
+            let mut trash_sim_now = false;
+            let mut trigger_sim_scan = false;
 
-            egui::Window::new(lang.tr("🧬 Поиск дубликатов файлов", "🧬 Duplicate File Finder"))
+            egui::Window::new(lang.tr("🧬 Дубликаты и похожие фото", "🧬 Duplicates & Similar Photos"))
                 .collapsible(false)
                 .resizable(true)
-                .default_width(600.0)
-                .default_height(430.0)
+                .default_width(620.0)
+                .default_height(460.0)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if !self.dup_scanning {
-                            if ui
-                                .add_enabled(
-                                    !self.active().all_entries.is_empty(),
-                                    egui::Button::new(lang.tr(
-                                        "🔍 Сканировать дубликаты (Размер + SHA-256)",
-                                        "🔍 Scan for Duplicates (Size + SHA-256)",
-                                    )),
-                                )
-                                .clicked()
-                            {
-                                trigger_dup_scan = true;
-                            }
-                        } else if ui.button(lang.tr("✖ Отмена", "✖ Cancel")).clicked() {
-                            if let Some(c) = &self.dup_cancel {
-                                c.store(true, Ordering::Relaxed);
-                            }
-                        }
-
-                        if !self.dup_groups.is_empty() {
-                            if ui
-                                .button(lang.tr(
-                                    "☑ Отметить копии (оставить по 1)",
-                                    "☑ Select copies (keep 1st)",
-                                ))
-                                .clicked()
-                            {
-                                self.dup_checked.clear();
-                                for g in &self.dup_groups {
-                                    for p in g.paths.iter().skip(1) {
-                                        self.dup_checked.insert(p.clone());
-                                    }
-                                }
-                            }
-                            if ui.button(lang.tr("🧹 Снять отметки", "🧹 Clear selection")).clicked()
-                            {
-                                self.dup_checked.clear();
-                            }
-                        }
-                    });
-
-                    if self.dup_scanning {
-                        let (done, total) = self.dup_progress;
-                        let frac = if total > 0 {
-                            done as f32 / total as f32
-                        } else {
-                            0.0
-                        };
-                        ui.add(
-                            egui::ProgressBar::new(frac).text(format!(
-                                "{} {}/{}",
-                                lang.tr("Проверка файлов:", "Checking files:"),
-                                done,
-                                total
-                            )),
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(
+                            &mut self.dup_tab,
+                            0,
+                            lang.tr("🧬 Точные копии (SHA-256)", "🧬 Exact Copies (SHA-256)"),
                         );
-                    }
-
+                        ui.selectable_value(
+                            &mut self.dup_tab,
+                            1,
+                            lang.tr("🖼 Похожие фото (dHash)", "🖼 Similar Photos (dHash)"),
+                        );
+                    });
                     ui.separator();
 
-                    if self.dup_groups.is_empty() && !self.dup_scanning {
-                        ui.weak(lang.tr(
-                            "Дубликаты не найдены или сканирование ещё не запускалось.",
-                            "No duplicates found yet, or scan has not been run.",
-                        ));
-                    } else if !self.dup_groups.is_empty() {
-                        let total_waste: u64 = self
-                            .dup_groups
-                            .iter()
-                            .map(|g| g.file_size.saturating_mul((g.paths.len() - 1) as u64))
-                            .sum();
-                        ui.strong(match lang {
-                            Lang::Ru => format!(
-                                "Найдено групп: {}  •  Лишний объём: {}",
-                                self.dup_groups.len(),
-                                Self::format_size(total_waste, false)
-                            ),
-                            Lang::En => format!(
-                                "Duplicate groups: {}  •  Wasted space: {}",
-                                self.dup_groups.len(),
-                                Self::format_size(total_waste, false)
-                            ),
+                    if self.dup_tab == 0 {
+                        ui.horizontal_wrapped(|ui| {
+                            if !self.dup_scanning {
+                                if ui
+                                    .add_enabled(
+                                        !self.active().all_entries.is_empty(),
+                                        egui::Button::new(lang.tr(
+                                            "🔍 Сканировать дубликаты (Размер + SHA-256)",
+                                            "🔍 Scan for Duplicates (Size + SHA-256)",
+                                        )),
+                                    )
+                                    .clicked()
+                                {
+                                    trigger_dup_scan = true;
+                                }
+                            } else if ui.button(lang.tr("✖ Отмена", "✖ Cancel")).clicked() {
+                                if let Some(c) = &self.dup_cancel {
+                                    c.store(true, Ordering::Relaxed);
+                                }
+                            }
+
+                            if !self.dup_groups.is_empty() {
+                                if ui
+                                    .button(lang.tr(
+                                        "☑ Отметить копии (оставить по 1)",
+                                        "☑ Select copies (keep 1st)",
+                                    ))
+                                    .clicked()
+                                {
+                                    self.dup_checked.clear();
+                                    for g in &self.dup_groups {
+                                        for p in g.paths.iter().skip(1) {
+                                            self.dup_checked.insert(p.clone());
+                                        }
+                                    }
+                                }
+                                if ui.button(lang.tr("🧹 Снять отметки", "🧹 Clear selection")).clicked()
+                                {
+                                    self.dup_checked.clear();
+                                }
+                            }
                         });
 
-                        let active_root = self.active().current_dir.clone();
-                        egui::ScrollArea::vertical()
-                            .id_salt("dup_groups_scroll")
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                for (idx, g) in self.dup_groups.iter().enumerate() {
-                                    card_frame(is_dark).show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        ui.strong(format!(
-                                            "#{} • {} • {} {} • SHA256:{}",
-                                            idx + 1,
-                                            Self::format_size(g.file_size, false),
-                                            g.paths.len(),
-                                            lang.tr("файла(ов)", "files"),
-                                            &g.sha256[..8.min(g.sha256.len())]
-                                        ));
-                                        for p in &g.paths {
-                                            let mut is_chk = self.dup_checked.contains(p);
-                                            let disp = if let Some(root) = &active_root {
-                                                p.strip_prefix(root)
-                                                    .map(|rp| rp.display().to_string())
-                                                    .unwrap_or_else(|_| p.display().to_string())
-                                            } else {
-                                                p.display().to_string()
-                                            };
-                                            if ui.checkbox(&mut is_chk, disp).changed() {
-                                                if is_chk {
-                                                    self.dup_checked.insert(p.clone());
-                                                } else {
-                                                    self.dup_checked.remove(p);
-                                                }
-                                            }
-                                        }
-                                    });
-                                    ui.add_space(4.0);
-                                }
+                        if self.dup_scanning {
+                            let (done, total) = self.dup_progress;
+                            let frac = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                            ui.add(
+                                egui::ProgressBar::new(frac).text(format!(
+                                    "{} {}/{}",
+                                    lang.tr("Проверка файлов:", "Checking files:"),
+                                    done,
+                                    total
+                                )),
+                            );
+                        }
+
+                        ui.separator();
+
+                        if self.dup_groups.is_empty() && !self.dup_scanning {
+                            ui.weak(lang.tr(
+                                "Дубликаты не найдены или сканирование ещё не запускалось.",
+                                "No duplicates found yet, or scan has not been run.",
+                            ));
+                        } else if !self.dup_groups.is_empty() {
+                            let total_waste: u64 = self
+                                .dup_groups
+                                .iter()
+                                .map(|g| g.file_size.saturating_mul((g.paths.len() - 1) as u64))
+                                .sum();
+                            ui.strong(match lang {
+                                Lang::Ru => format!(
+                                    "Найдено групп: {}  •  Лишний объём: {}",
+                                    self.dup_groups.len(),
+                                    Self::format_size(total_waste, false)
+                                ),
+                                Lang::En => format!(
+                                    "Duplicate groups: {}  •  Wasted space: {}",
+                                    self.dup_groups.len(),
+                                    Self::format_size(total_waste, false)
+                                ),
                             });
 
-                        ui.add_space(6.0);
-                        let del_cnt = self.dup_checked.len();
-                        let del_lbl = match lang {
-                            Lang::Ru => format!("🗑 В корзину выбранные копии ({})", del_cnt),
-                            Lang::En => format!("🗑 Move selected copies to Trash ({})", del_cnt),
-                        };
-                        let btn = egui::Button::new(
-                            egui::RichText::new(del_lbl).color(egui::Color32::WHITE),
-                        )
-                        .fill(if del_cnt > 0 {
-                            egui::Color32::from_rgb(205, 55, 55)
-                        } else {
-                            egui::Color32::from_gray(95)
+                            let active_root = self.active().current_dir.clone();
+                            egui::ScrollArea::vertical()
+                                .id_salt("dup_groups_scroll")
+                                .max_height(260.0)
+                                .show(ui, |ui| {
+                                    for (idx, g) in self.dup_groups.iter().enumerate() {
+                                        card_frame(is_dark).show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            ui.strong(format!(
+                                                "#{} • {} • {} {} • SHA256:{}",
+                                                idx + 1,
+                                                Self::format_size(g.file_size, false),
+                                                g.paths.len(),
+                                                lang.tr("файла(ов)", "files"),
+                                                &g.sha256[..8.min(g.sha256.len())]
+                                            ));
+                                            for p in &g.paths {
+                                                let mut is_chk = self.dup_checked.contains(p);
+                                                let disp = if let Some(root) = &active_root {
+                                                    p.strip_prefix(root)
+                                                        .map(|rp| rp.display().to_string())
+                                                        .unwrap_or_else(|_| p.display().to_string())
+                                                } else {
+                                                    p.display().to_string()
+                                                };
+                                                if ui.checkbox(&mut is_chk, disp).changed() {
+                                                    if is_chk {
+                                                        self.dup_checked.insert(p.clone());
+                                                    } else {
+                                                        self.dup_checked.remove(p);
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                    }
+                                });
+
+                            ui.add_space(6.0);
+                            let del_cnt = self.dup_checked.len();
+                            let del_lbl = match lang {
+                                Lang::Ru => format!("🗑 В корзину выбранные копии ({})", del_cnt),
+                                Lang::En => format!("🗑 Move selected copies to Trash ({})", del_cnt),
+                            };
+                            let btn = egui::Button::new(
+                                egui::RichText::new(del_lbl).color(egui::Color32::WHITE),
+                            )
+                            .fill(if del_cnt > 0 {
+                                egui::Color32::from_rgb(205, 55, 55)
+                            } else {
+                                egui::Color32::from_gray(95)
+                            });
+                            if ui.add_enabled(del_cnt > 0, btn).clicked() {
+                                trash_dups_now = true;
+                            }
+                        }
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(lang.tr("Порог схожести (%):", "Similarity threshold (%):"));
+                            ui.add(egui::Slider::new(&mut self.sim_threshold, 70..=99));
+                            if !self.sim_scanning {
+                                if ui
+                                    .add_enabled(
+                                        !self.active().all_entries.is_empty(),
+                                        egui::Button::new(lang.tr(
+                                            "🔍 Найти похожие фото",
+                                            "🔍 Find Similar Photos",
+                                        )),
+                                    )
+                                    .clicked()
+                                {
+                                    trigger_sim_scan = true;
+                                }
+                            } else if ui.button(lang.tr("✖ Отмена", "✖ Cancel")).clicked() {
+                                if let Some(job) = &self.sim_job {
+                                    job.cancel.store(true, Ordering::Relaxed);
+                                }
+                            }
+                            if !self.sim_groups.is_empty() {
+                                if ui
+                                    .button(lang.tr(
+                                        "☑ Отметить дубли (оставить по 1)",
+                                        "☑ Select copies (keep 1st)",
+                                    ))
+                                    .clicked()
+                                {
+                                    self.sim_checked.clear();
+                                    for g in &self.sim_groups {
+                                        for p in g.paths.iter().skip(1) {
+                                            self.sim_checked.insert(p.clone());
+                                        }
+                                    }
+                                }
+                                if ui.button(lang.tr("🧹 Снять отметки", "🧹 Clear selection")).clicked()
+                                {
+                                    self.sim_checked.clear();
+                                }
+                            }
                         });
-                        if ui.add_enabled(del_cnt > 0, btn).clicked() {
-                            trash_dups_now = true;
+
+                        if self.sim_scanning {
+                            let (done, total) = self.sim_progress;
+                            let frac = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                            ui.add(
+                                egui::ProgressBar::new(frac).text(format!(
+                                    "{} {}/{}",
+                                    lang.tr("Анализ изображений (dHash):", "Hashing images (dHash):"),
+                                    done,
+                                    total
+                                )),
+                            );
+                        }
+
+                        ui.separator();
+
+                        if self.sim_groups.is_empty() && !self.sim_scanning {
+                            ui.weak(lang.tr(
+                                "Нажмите «Найти похожие фото» (работает на JPG/PNG/WebP/BMP даже разного размера).",
+                                "Click 'Find Similar Photos' (detects resized/recompressed JPG/PNG/WebP/BMP pairs).",
+                            ));
+                        } else if !self.sim_groups.is_empty() {
+                            ui.strong(match lang {
+                                Lang::Ru => format!("Найдено групп похожих фото: {}", self.sim_groups.len()),
+                                Lang::En => format!("Similar photo groups: {}", self.sim_groups.len()),
+                            });
+                            let active_root = self.active().current_dir.clone();
+                            egui::ScrollArea::vertical()
+                                .id_salt("sim_groups_scroll")
+                                .max_height(250.0)
+                                .show(ui, |ui| {
+                                    for (idx, g) in self.sim_groups.iter().enumerate() {
+                                        card_frame(is_dark).show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            ui.strong(format!(
+                                                "#{} • ~{}% {} • {} {}",
+                                                idx + 1,
+                                                g.min_similarity_pct,
+                                                lang.tr("схожесть", "similarity"),
+                                                g.paths.len(),
+                                                lang.tr("фото", "photos")
+                                            ));
+                                            for p in &g.paths {
+                                                let mut is_chk = self.sim_checked.contains(p);
+                                                let disp = if let Some(root) = &active_root {
+                                                    p.strip_prefix(root)
+                                                        .map(|rp| rp.display().to_string())
+                                                        .unwrap_or_else(|_| p.display().to_string())
+                                                } else {
+                                                    p.display().to_string()
+                                                };
+                                                if ui.checkbox(&mut is_chk, disp).changed() {
+                                                    if is_chk {
+                                                        self.sim_checked.insert(p.clone());
+                                                    } else {
+                                                        self.sim_checked.remove(p);
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                    }
+                                });
+
+                            ui.add_space(6.0);
+                            let del_cnt = self.sim_checked.len();
+                            let del_lbl = match lang {
+                                Lang::Ru => format!("🗑 В корзину выбранные ({})", del_cnt),
+                                Lang::En => format!("🗑 Move selected to Trash ({})", del_cnt),
+                            };
+                            let btn = egui::Button::new(
+                                egui::RichText::new(del_lbl).color(egui::Color32::WHITE),
+                            )
+                            .fill(if del_cnt > 0 {
+                                egui::Color32::from_rgb(205, 55, 55)
+                            } else {
+                                egui::Color32::from_gray(95)
+                            });
+                            if ui.add_enabled(del_cnt > 0, btn).clicked() {
+                                trash_sim_now = true;
+                            }
                         }
                     }
                 });
 
+            if trigger_sim_scan {
+                self.start_sim_photo_scan(ctx);
+            }
             if trash_dups_now {
                 let targets: Vec<PathBuf> = self.dup_checked.iter().cloned().collect();
                 for p in &targets {
@@ -6306,8 +7589,457 @@ impl eframe::App for ReStemApp {
                 self.dup_groups.retain(|g| g.paths.len() >= 2);
                 self.delete_paths_to_trash(targets, ctx);
             }
+            if trash_sim_now {
+                let targets: Vec<PathBuf> = self.sim_checked.iter().cloned().collect();
+                for p in &targets {
+                    self.sim_checked.remove(p);
+                    for g in &mut self.sim_groups {
+                        g.paths.retain(|gp| gp != p);
+                    }
+                }
+                self.sim_groups.retain(|g| g.paths.len() >= 2);
+                self.delete_paths_to_trash(targets, ctx);
+            }
             if !open {
                 self.show_duplicates_modal = false;
+            }
+        }
+
+        // --- МОДАЛЬНОЕ ОКНО: КОНВЕРТЕР ФОТО И РЕСАЙЗ ---
+        if self.img_conv_modal_open {
+            let mut open = true;
+            let mut start_conv = false;
+            let img_files: Vec<PathBuf> = self
+                .active()
+                .preview_rows
+                .iter()
+                .filter(|r| {
+                    if !r.included || r.is_dir {
+                        return false;
+                    }
+                    let low = r.old_name.to_ascii_lowercase();
+                    low.ends_with(".jpg")
+                        || low.ends_with(".jpeg")
+                        || low.ends_with(".png")
+                        || low.ends_with(".webp")
+                        || low.ends_with(".bmp")
+                })
+                .map(|r| r.old_path.clone())
+                .collect();
+
+            egui::Window::new(lang.tr("🖼 Конвертер фото и ресайз", "🖼 Batch Image Converter & Resize"))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(460.0)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label(match lang {
+                        Lang::Ru => format!("Выбрано изображений для обработки: {}", img_files.len()),
+                        Lang::En => format!("Selected images to convert: {}", img_files.len()),
+                    });
+                    egui::Grid::new("img_conv_grid").num_columns(2).show(ui, |ui| {
+                        ui.label(lang.tr("Формат вывода:", "Output format:"));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.img_conv_opts.format, ImgConvertFormat::Keep, lang.tr("Исходный", "Keep"));
+                            ui.radio_value(&mut self.img_conv_opts.format, ImgConvertFormat::Jpg, "JPG");
+                            ui.radio_value(&mut self.img_conv_opts.format, ImgConvertFormat::Png, "PNG");
+                            ui.radio_value(&mut self.img_conv_opts.format, ImgConvertFormat::Webp, "WebP");
+                            ui.radio_value(&mut self.img_conv_opts.format, ImgConvertFormat::Bmp, "BMP");
+                        });
+                        ui.end_row();
+
+                        ui.label(lang.tr("Макс. размер (px):", "Max dimension (px):"));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut self.img_conv_opts.max_dim).range(0..=16000));
+                            for d in [0u32, 1280, 1920, 3840] {
+                                let lbl = if d == 0 { lang.tr("Без ресайза", "Original") } else { match d { 1280 => "1280", 1920 => "1920", _ => "4K" } };
+                                if ui.small_button(lbl).clicked() {
+                                    self.img_conv_opts.max_dim = d;
+                                }
+                            }
+                        });
+                        ui.end_row();
+
+                        ui.label(lang.tr("Качество JPEG:", "JPEG Quality:"));
+                        ui.add(egui::Slider::new(&mut self.img_conv_opts.jpeg_quality, 30..=100));
+                        ui.end_row();
+
+                        ui.label(lang.tr("Подпапка вывода:", "Output subfolder:"));
+                        ui.text_edit_singleline(&mut self.img_conv_opts.out_subfolder);
+                        ui.end_row();
+                    });
+                    ui.checkbox(
+                        &mut self.img_conv_opts.auto_orient,
+                        lang.tr(
+                            "↻ Автоповорот по EXIF Orientation и очистка тега поворота",
+                            "↻ Auto-orient pixels by EXIF Orientation",
+                        ),
+                    );
+                    if let Some(job) = &self.img_conv_job {
+                        let frac = if job.total > 0 { job.done as f32 / job.total as f32 } else { 0.0 };
+                        ui.add(egui::ProgressBar::new(frac).text(format!("{}/{} ({})", job.done, job.total, job.current)));
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !img_files.is_empty() && self.img_conv_job.is_none(),
+                                egui::Button::new(lang.tr("▶ Запустить конвертацию", "▶ Start Conversion")),
+                            )
+                            .clicked()
+                        {
+                            start_conv = true;
+                        }
+                        if ui.button(lang.tr("Закрыть", "Close")).clicked() {
+                            self.img_conv_modal_open = false;
+                        }
+                    });
+                });
+
+            if start_conv {
+                self.img_conv_job = Some(image_ops::start_img_convert_job(
+                    img_files,
+                    self.img_conv_opts.clone(),
+                    ctx.clone(),
+                ));
+            } else if !open {
+                self.img_conv_modal_open = false;
+            }
+        }
+
+        // --- МОДАЛЬНОЕ ОКНО: РАЗБИЕНИЕ / СКЛЕЙКА БОЛЬШИХ ФАЙЛОВ ---
+        if self.split_modal_open {
+            let mut open = true;
+            let mut run_split = false;
+            let mut run_combine = false;
+
+            if self.split_target.is_none() {
+                self.split_target = self
+                    .selected_path
+                    .clone()
+                    .filter(|p| p.is_file())
+                    .or_else(|| {
+                        self.active()
+                            .preview_rows
+                            .iter()
+                            .find(|r| r.included && !r.is_dir)
+                            .map(|r| r.old_path.clone())
+                    });
+            }
+            let out_dir = self
+                .panes[self.opposite_idx()]
+                .current_dir
+                .clone()
+                .filter(|_| self.dual_pane)
+                .or_else(|| self.active().current_dir.clone())
+                .unwrap_or_default();
+
+            egui::Window::new(lang.tr("✂ Разбить / Склеить файлы (.001 + .crc)", "✂ Split / Combine Files (.001 + .crc)"))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(480.0)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut self.split_mode_combine, false, lang.tr("✂ Разбить файл", "✂ Split File"));
+                        ui.radio_value(&mut self.split_mode_combine, true, lang.tr("🧩 Склеить части (.001/.crc)", "🧩 Combine Parts (.001/.crc)"));
+                    });
+                    ui.separator();
+
+                    let cur_lbl = self
+                        .split_target
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| lang.tr("Файл не выбран", "No file selected").to_string());
+                    ui.label(format!("{}: {}", lang.tr("Файл", "File"), cur_lbl));
+                    if ui.button(lang.tr("📂 Выбрать файл...", "📂 Browse File...")).clicked() {
+                        if let Some(p) = rfd::FileDialog::new().pick_file() {
+                            self.split_target = Some(p);
+                        }
+                    }
+                    ui.weak(format!("{}: {}", lang.tr("Папка назначения", "Output dir"), out_dir.display()));
+
+                    if !self.split_mode_combine {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(lang.tr("Размер части (МБ):", "Part size (MB):"));
+                            ui.add(egui::DragValue::new(&mut self.split_part_mb).range(1..=65536));
+                            for mb in [10u64, 50, 100, 700, 4096] {
+                                if ui.small_button(format!("{} MB", mb)).clicked() {
+                                    self.split_part_mb = mb;
+                                }
+                            }
+                        });
+                    } else {
+                        ui.weak(lang.tr(
+                            "Выберите файл .001 или .crc — все части соберутся обратно с проверкой CRC32.",
+                            "Select a .001 or .crc file — parts will be reassembled and verified by CRC32.",
+                        ));
+                    }
+
+                    if let Some(job) = &self.split_job {
+                        let frac = if job.total_bytes > 0 {
+                            (job.done_bytes as f32 / job.total_bytes as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        ui.add(egui::ProgressBar::new(frac).text(job.current.clone()));
+                    }
+
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let has_target = self.split_target.as_ref().map(|p| p.is_file()).unwrap_or(false);
+                        if !self.split_mode_combine {
+                            if ui
+                                .add_enabled(has_target && self.split_job.is_none(), egui::Button::new(lang.tr("✂ Разбить", "✂ Split")))
+                                .clicked()
+                            {
+                                run_split = true;
+                            }
+                        } else if ui
+                            .add_enabled(has_target && self.split_job.is_none(), egui::Button::new(lang.tr("🧩 Склеить + Проверить", "🧩 Combine + Verify")))
+                            .clicked()
+                        {
+                            run_combine = true;
+                        }
+                        if ui.button(lang.tr("Закрыть", "Close")).clicked() {
+                            self.split_modal_open = false;
+                        }
+                    });
+                });
+
+            if run_split {
+                if let Some(src) = self.split_target.clone() {
+                    let bytes = self.split_part_mb.max(1) * 1024 * 1024;
+                    self.split_job = Some(split_ops::start_split_job(src, out_dir, bytes, ctx.clone()));
+                }
+            } else if run_combine {
+                if let Some(part0) = self.split_target.clone() {
+                    self.split_job = Some(split_ops::start_combine_job(part0, out_dir, ctx.clone()));
+                }
+            } else if !open {
+                self.split_modal_open = false;
+            }
+        }
+
+        // --- МОДАЛЬНОЕ ОКНО: ВНЕШНИЙ РЕДАКТОР ИМЁН ---
+        if self.ext_edit_modal_open {
+            let mut open = true;
+            let mut reload_from_txt = false;
+            let tmp_disp = self
+                .ext_edit_tmp_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+
+            egui::Window::new(lang.tr("✏ Внешний редактор имён", "✏ External Name Editor"))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(470.0)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label(lang.tr(
+                        "Отредактируйте имена в открытом текстовом файле (1 строка = 1 объект) и нажмите «Загрузить обратно»:",
+                        "Edit filenames in the opened text file (1 line = 1 item), save it, then click Reload:",
+                    ));
+                    ui.weak(tmp_disp);
+                    ui.label(match lang {
+                        Lang::Ru => format!("Ожидается строк: {}", self.ext_edit_paths.len()),
+                        Lang::En => format!("Expected lines: {}", self.ext_edit_paths.len()),
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(lang.tr("📥 Загрузить отредактированные имена", "📥 Reload Edited Lines"))
+                            .clicked()
+                        {
+                            reload_from_txt = true;
+                        }
+                        if ui.button(lang.tr("🔄 Открыть .txt снова", "🔄 Reopen .txt")).clicked() {
+                            if let Some(p) = &self.ext_edit_tmp_path {
+                                open_in_system(p);
+                            }
+                        }
+                        if ui.button(lang.tr("Закрыть", "Close")).clicked() {
+                            self.ext_edit_modal_open = false;
+                        }
+                    });
+                });
+
+            if reload_from_txt {
+                if let Some(tmp_p) = &self.ext_edit_tmp_path {
+                    if let Ok(raw) = fs::read_to_string(tmp_p) {
+                        let new_lines: Vec<String> = raw
+                            .lines()
+                            .map(|l| l.trim().to_string())
+                            .collect();
+                        let ap = self.active_pane;
+                        let count = new_lines.len().min(self.ext_edit_paths.len());
+                        for i in 0..count {
+                            if !new_lines[i].is_empty() {
+                                self.panes[ap]
+                                    .manual_overrides
+                                    .insert(self.ext_edit_paths[i].clone(), new_lines[i].clone());
+                            }
+                        }
+                        self.recalculate_pane(ap);
+                        self.status_msg = match lang {
+                            Lang::Ru => format!("Загружено имён из внешнего редактора: {}", count),
+                            Lang::En => format!("Loaded names from external editor: {}", count),
+                        };
+                    }
+                }
+                self.ext_edit_modal_open = false;
+            } else if !open {
+                self.ext_edit_modal_open = false;
+            }
+        }
+
+        // --- МОДАЛЬНОЕ ОКНО: МОНИТОРИНГ ПАПКИ (WATCH MODE) ---
+        if self.watch_modal_open {
+            let mut open = true;
+            egui::Window::new(lang.tr("👁 Авто-мониторинг папки (Watch Mode)", "👁 Watch Folder Mode"))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(470.0)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.weak(lang.tr(
+                        "Каждые 3 секунды проверяет выбранную папку и автоматически переименовывает новые файлы (>2 сек после записи).",
+                        "Checks the target folder every 3 seconds and auto-renames newly arrived files (>2s after write).",
+                    ));
+                    ui.add_space(4.0);
+                    let wdir_txt = self
+                        .watch_dir
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| lang.tr("Папка не выбрана", "No folder chosen").to_string());
+                    ui.label(format!("{}: {}", lang.tr("Папка", "Folder"), wdir_txt));
+                    if ui.button(lang.tr("📂 Выбрать папку...", "📂 Choose Watch Folder...")).clicked() {
+                        if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                            self.watch_dir = Some(d);
+                        }
+                    }
+
+                    ui.horizontal(|ui| {
+                        ui.label(lang.tr("Пресет:", "Preset:"));
+                        let cur_p = if self.watch_preset.is_empty() {
+                            lang.tr("(Текущие правила панели)", "(Active right-panel rules)").to_string()
+                        } else {
+                            self.watch_preset.clone()
+                        };
+                        egui::ComboBox::from_id_salt("watch_preset_cb")
+                            .selected_text(cur_p)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.watch_preset,
+                                    String::new(),
+                                    lang.tr("(Текущие правила панели)", "(Active right-panel rules)"),
+                                );
+                                for p in &self.user_presets {
+                                    ui.selectable_value(&mut self.watch_preset, p.title.clone(), &p.title);
+                                }
+                            });
+                    });
+
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut self.watch_enabled,
+                        egui::RichText::new(if self.watch_enabled {
+                            lang.tr("▶ Мониторинг АКТИВЕН", "▶ Watch Mode ACTIVE")
+                        } else {
+                            lang.tr("⏸ Включить авто-мониторинг", "⏸ Enable Watch Mode")
+                        })
+                        .strong(),
+                    );
+                    if ui.button(lang.tr("Закрыть", "Close")).clicked() {
+                        self.watch_modal_open = false;
+                    }
+                });
+            if !open {
+                self.watch_modal_open = false;
+            }
+        }
+
+        // --- МОДАЛЬНОЕ ОКНО: НАСТРОЙКА ГОРЯЧИХ КЛАВИШ ---
+        if self.hotkeys_modal_open {
+            let mut open = true;
+            let mut save_hk = false;
+            let keys = [
+                "Q", "M", "P", "K", "D", "T", "W", "R", "O", "Z", "U",
+                "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "2", "Enter",
+            ];
+            let mut row_editor = |ui: &mut egui::Ui, id: &str, title: &str, b: &mut HotkeyBinding| {
+                ui.label(title);
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut b.ctrl, "Ctrl");
+                    ui.checkbox(&mut b.alt, "Alt");
+                    ui.checkbox(&mut b.shift, "Shift");
+                    egui::ComboBox::from_id_salt(id)
+                        .width(78.0)
+                        .selected_text(&b.key)
+                        .show_ui(ui, |ui| {
+                            for k in keys {
+                                ui.selectable_value(&mut b.key, k.to_string(), k);
+                            }
+                        });
+                });
+                ui.end_row();
+            };
+
+            egui::Window::new(lang.tr("⌨ Горячие клавиши", "⌨ Customize Hotkeys"))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(500.0)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    egui::Grid::new("hotkeys_grid").num_columns(2).striped(true).show(ui, |ui| {
+                        row_editor(ui, "hk_qv", lang.tr("Быстрый просмотр (Quick View)", "Quick View"), &mut self.hotkeys.quick_view);
+                        row_editor(ui, "hk_dp", lang.tr("Двухпанельный режим", "Dual Pane Mode"), &mut self.hotkeys.dual_pane);
+                        row_editor(ui, "hk_mk", lang.tr("Выделение по маске", "Select by Mask"), &mut self.hotkeys.mask);
+                        row_editor(ui, "hk_sr", lang.tr("Поиск файлов", "Search Files"), &mut self.hotkeys.search);
+                        row_editor(ui, "hk_cp", lang.tr("Палитра команд", "Command Palette"), &mut self.hotkeys.cmd_palette);
+                        row_editor(ui, "hk_ls", lang.tr("Просмотр Lister", "View in Lister"), &mut self.hotkeys.lister);
+                        row_editor(ui, "hk_df", lang.tr("Сравнение 2 файлов (Diff)", "Diff 2 Files"), &mut self.hotkeys.diff);
+                        row_editor(ui, "hk_pk", lang.tr("Упаковать в архив", "Pack to Archive"), &mut self.hotkeys.pack);
+                        row_editor(ui, "hk_up", lang.tr("Распаковать архив", "Unpack Archive"), &mut self.hotkeys.unpack);
+                        row_editor(ui, "hk_ap", lang.tr("Применить переименование", "Apply Rename"), &mut self.hotkeys.apply);
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(lang.tr("💾 Сохранить", "💾 Save")).clicked() {
+                            save_hk = true;
+                            self.hotkeys_modal_open = false;
+                        }
+                        if ui.button(lang.tr("↺ Сброс по умолчанию", "↺ Reset Defaults")).clicked() {
+                            self.hotkeys = HotkeyConfig::default();
+                            save_hk = true;
+                        }
+                        if ui.button(lang.tr("Закрыть", "Close")).clicked() {
+                            self.hotkeys_modal_open = false;
+                        }
+                    });
+                });
+
+            if save_hk {
+                self.save_session();
+            }
+            if !open {
+                self.hotkeys_modal_open = false;
+            }
+        }
+
+        // --- МОДАЛЬНОЕ ОКНО: ПОИСК ДУБЛИКАТОВ --- (legacy marker removed)
+        if false {
+            let mut open = true;
+            let mut trash_dups_now = false;
+            if false {
+                let _ = &mut open;
+                let _ = &mut trash_dups_now;
             }
         }
 
@@ -6658,25 +8390,48 @@ impl eframe::App for ReStemApp {
                             lang.tr("⇄ Сравнить", "⇄ Compare"),
                         )
                         .on_hover_text(lang.tr(
-                            "Сравнить файлы в левой и правой панели (★ Уник., ▲ Новее, ▼ Старее, ≠ Размер)",
-                            "Compare files across panes (★ Unique, ▲ Newer, ▼ Older, ≠ Size)",
+                            "Сравнить файлы в левой и правой панели (★ Уник., ▲ Новее, ▼ Старее, ≠ Размер/SHA)",
+                            "Compare files across panes (★ Unique, ▲ Newer, ▼ Older, ≠ Size/SHA)",
                         ))
                         .clicked()
                     {
                         self.compare_active = !self.compare_active;
                         self.refresh_comparison();
                     }
-                    if self.compare_active && self.transfer_job.is_none() {
+                    if self.compare_active {
                         if ui
-                            .button(lang.tr("⚡ Синхр. →", "⚡ Sync →"))
+                            .selectable_label(self.compare_by_content, "SHA-256")
                             .on_hover_text(lang.tr(
-                                "Открыть предпросмотр синхронизации и зеркалирования папок",
-                                "Open folder sync & mirror preview",
+                                "Сравнивать файлы по содержимому (SHA-256)",
+                                "Compare files by byte content (SHA-256)",
                             ))
                             .clicked()
                         {
-                            self.open_sync_modal();
+                            self.compare_by_content = !self.compare_by_content;
+                            self.refresh_comparison();
                         }
+                        if self.transfer_job.is_none() {
+                            if ui
+                                .button(lang.tr("⚡ Синхр. →", "⚡ Sync →"))
+                                .on_hover_text(lang.tr(
+                                    "Открыть предпросмотр синхронизации и зеркалирования папок",
+                                    "Open folder sync & mirror preview",
+                                ))
+                                .clicked()
+                            {
+                                self.open_sync_modal();
+                            }
+                        }
+                    }
+                    if ui
+                        .selectable_label(self.quick_view, lang.tr("👁 QuickView", "👁 QuickView"))
+                        .on_hover_text(lang.tr(
+                            "Быстрый просмотр выбранного файла в противоположной панели (Ctrl+Q)",
+                            "Quick View preview in opposite pane (Ctrl+Q)",
+                        ))
+                        .clicked()
+                    {
+                        self.quick_view = !self.quick_view;
                     }
                     if ui
                         .button(lang.tr("⇆ Поменять", "⇆ Swap"))
@@ -6779,98 +8534,122 @@ impl eframe::App for ReStemApp {
                     needs_reload = true;
                 }
 
-                if ui.button(lang.tr("☑ Инверт.", "☑ Invert")).clicked() {
-                    self.invert_selection_in_active_pane();
-                }
+                ui.menu_button(lang.tr("☑ Выделение ▾", "☑ Select ▾"), |ui| {
+                    if ui.button(lang.tr("☑ Инвертировать", "☑ Invert Selection")).clicked() {
+                        self.invert_selection_in_active_pane();
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr(".ext — с тем же расширением (Alt+=)", ".ext — Same Extension (Alt+=)")).clicked() {
+                        self.select_same_ext_in_active_pane();
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("🎯 По маске... (Ctrl+M)", "🎯 By Mask... (Ctrl+M)")).clicked() {
+                        self.mask_modal_open = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut self.show_ext_col, lang.tr("🧩 Отдельная колонка .ext", "🧩 Separate .ext Column"))
+                        .changed()
+                    {
+                        settings_dirty = true;
+                    }
+                });
 
-                if ui
-                    .button(".ext")
-                    .on_hover_text(lang.tr(
-                        "Выделить все файлы с таким же расширением (Alt+=)",
-                        "Select all files with the same extension (Alt+=)",
-                    ))
-                    .clicked()
-                {
-                    self.select_same_ext_in_active_pane();
-                }
-
-                if ui
-                    .button(lang.tr("🎯 Маска", "🎯 Mask"))
-                    .on_hover_text("Ctrl+M")
-                    .clicked()
-                {
-                    self.mask_modal_open = true;
-                }
-                if ui
-                    .button(lang.tr("📊 Размеры", "📊 Sizes"))
-                    .on_hover_text(lang.tr(
-                        "Посчитать реальные размеры всех папок (Alt+Shift+Enter)",
-                        "Calculate folder sizes in background (Alt+Shift+Enter)",
-                    ))
-                    .clicked()
-                {
+                let mut start_sizes_now = false;
+                let mut start_hashes_now = false;
+                let mut open_ext_edit_now = false;
+                ui.menu_button(lang.tr("🛠 Инструменты ▾", "🛠 Tools ▾"), |ui| {
+                    if ui.button(lang.tr("🔍 Поиск файлов (Alt+F7)", "🔍 Search Files (Alt+F7)")).clicked() {
+                        self.search_modal_open = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("📊 Размеры папок (Alt+Shift+Enter)", "📊 Folder Sizes (Alt+Shift+Enter)")).clicked() {
+                        start_sizes_now = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("🕒 Даты / Атрибуты / ID3-теги MP3", "🕒 Dates / Attrs / MP3 ID3")).clicked() {
+                        self.time_modal_open = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("🔐 Хеши CRC32 / SHA-256", "🔐 Hashes CRC32 / SHA-256")).clicked() {
+                        start_hashes_now = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("🧬 Дубликаты и похожие фото", "🧬 Duplicates & Similar Photos")).clicked() {
+                        self.show_duplicates_modal = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button(lang.tr("🖼 Конвертер фото и ресайз", "🖼 Image Converter & Resize")).clicked() {
+                        self.img_conv_modal_open = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("✂ Разбить / Склеить файлы", "✂ Split / Combine Files")).clicked() {
+                        self.split_modal_open = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("🗜 Упаковать в ZIP / TAR.GZ (Alt+F5)", "🗜 Pack ZIP / TAR.GZ (Alt+F5)")).clicked() {
+                        self.zip_pack_modal_open = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("✏ Внешний редактор имён", "✏ External Name Editor")).clicked() {
+                        open_ext_edit_now = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(if self.watch_enabled {
+                        lang.tr("👁 Watch-папка (ВКЛ)", "👁 Watch Folder (ON)")
+                    } else {
+                        lang.tr("👁 Мониторинг папки (Watch)", "👁 Watch Folder Mode")
+                    }).clicked() {
+                        if self.watch_dir.is_none() {
+                            self.watch_dir = self.active().current_dir.clone();
+                        }
+                        self.watch_modal_open = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button(lang.tr(">_ Терминал в папке", ">_ Open Terminal Here")).clicked() {
+                        if let Some(dir) = &self.active().current_dir {
+                            let _ = file_ops::open_terminal_in(dir);
+                        }
+                        ui.close_menu();
+                    }
+                });
+                if start_sizes_now {
                     self.start_folder_sizes_for_active_pane(ctx);
                 }
-                if ui
-                    .button(lang.tr("🔍 Поиск", "🔍 Search"))
-                    .on_hover_text("Alt+F7")
-                    .clicked()
-                {
-                    self.search_modal_open = true;
-                }
-                if ui
-                    .button(lang.tr("🕒 Даты/ID3", "🕒 Dates/ID3"))
-                    .on_hover_text(lang.tr(
-                        "Даты файлов, атрибуты Windows и редактирование ID3-тегов MP3",
-                        "Bulk edit file dates, attributes & MP3 ID3 tags",
-                    ))
-                    .clicked()
-                {
-                    self.time_modal_open = true;
-                }
-                if ui
-                    .button(lang.tr("🔐 Хеши", "🔐 Hashes"))
-                    .on_hover_text(lang.tr(
-                        "Расчёт и проверка CRC32 / SHA-256 (.sha256 / .sfv)",
-                        "Calculate & verify CRC32 / SHA-256 (.sha256 / .sfv)",
-                    ))
-                    .clicked()
-                {
+                if start_hashes_now {
                     self.start_hash_calc_for_active(ctx);
                 }
+                if open_ext_edit_now {
+                    self.start_external_editor_for_active();
+                }
 
-                if ui
-                    .button(lang.tr("🧬 Дубликаты", "🧬 Duplicates"))
-                    .on_hover_text(lang.tr(
-                        "Поиск точных копий файлов в активной папке",
-                        "Find exact duplicate files in active folder",
-                    ))
-                    .clicked()
-                {
-                    self.show_duplicates_modal = true;
-                }
-                if ui
-                    .button(">_")
-                    .on_hover_text(lang.tr(
-                        "Открыть терминал в текущей папке",
-                        "Open terminal in active folder",
-                    ))
-                    .clicked()
-                {
-                    if let Some(dir) = &self.active().current_dir {
-                        let _ = file_ops::open_terminal_in(dir);
+                ui.menu_button(lang.tr("⚙ Ещё ▾", "⚙ More ▾"), |ui| {
+                    if ui.button(lang.tr("👁 Quick View (Ctrl+Q)", "👁 Quick View (Ctrl+Q)")).clicked() {
+                        if !self.dual_pane {
+                            self.toggle_dual_pane(ctx);
+                        }
+                        self.quick_view = !self.quick_view;
+                        ui.close_menu();
                     }
-                }
-                if ui
-                    .button("⌘")
-                    .on_hover_text(lang.tr(
-                        "Палитра команд (Ctrl+P)",
-                        "Command Palette (Ctrl+P)",
-                    ))
-                    .clicked()
-                {
-                    self.cmd_palette_open = true;
-                    self.cmd_palette_query.clear();
+                    if ui.button(lang.tr("⌘ Палитра команд (Ctrl+P)", "⌘ Command Palette (Ctrl+P)")).clicked() {
+                        self.cmd_palette_open = true;
+                        self.cmd_palette_query.clear();
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("📁 Автопресеты папок", "📁 Folder Rules")).clicked() {
+                        self.folder_rules_modal = true;
+                        ui.close_menu();
+                    }
+                    if ui.button(lang.tr("⌨ Горячие клавиши", "⌨ Customize Hotkeys")).clicked() {
+                        self.hotkeys_modal_open = true;
+                        ui.close_menu();
+                    }
+                });
+                if self.watch_enabled {
+                    ui.colored_label(egui::Color32::from_rgb(55, 205, 145), "👁 Watch");
                 }
                 let bg_cnt = self.active_bg_job_count();
                 let tasks_lbl = if bg_cnt > 0 {
@@ -7555,336 +9334,21 @@ impl eframe::App for ReStemApp {
                                     is_dark,
                                 );
                                 ui.add_space(4.0);
-
-                                match &self.preview_state {
-                                    PreviewState::Empty => {
-                                        ui.label(lang.tr(
-                                            "Кликните по имени в таблице для превью (двойной клик — открыть файл).",
-                                            "Click an item to preview (double-click to open file).",
-                                        ));
-                                    }
-                                    PreviewState::Folder { name, items_count } => {
-                                        ui.strong(format!("📁 {}", name));
-                                        ui.label(match lang {
-                                            Lang::Ru => {
-                                                format!("Объектов внутри: {}", items_count)
-                                            }
-                                            Lang::En => format!("Items inside: {}", items_count),
-                                        });
-                                        if let Some(sel) = &self.selected_path {
-                                            if ui
-                                                .button(lang.tr(
-                                                    "📂 Войти в эту папку",
-                                                    "📂 Open this folder",
-                                                ))
-                                                .clicked()
-                                            {
-                                                navigate_to =
-                                                    Some((self.active_pane, sel.clone()));
-                                            }
-                                        }
-                                    }
-                                    PreviewState::Image {
-                                        name,
-                                        texture,
-                                        meta,
-                                        tex_size,
-                                    } => {
-                                        ui.strong(format!("🖼 {}", name));
-                                        render_photo_meta_lines(ui, meta, lang);
-                                        let max_w = ui.available_width().max(80.0);
-                                        let max_h = 175.0;
-                                        let scale =
-                                            (max_w / tex_size.x).min(max_h / tex_size.y).min(1.0);
-                                        let draw_size = *tex_size * scale;
-                                        let (rect, _) =
-                                            ui.allocate_exact_size(draw_size, egui::Sense::hover());
-                                        ui.painter().image(
-                                            texture.id(),
-                                            rect,
-                                            egui::Rect::from_min_max(
-                                                egui::pos2(0.0, 0.0),
-                                                egui::pos2(1.0, 1.0),
-                                            ),
-                                            egui::Color32::WHITE,
-                                        );
-                                    }
-                                    PreviewState::PhotoMetaOnly {
-                                        name,
-                                        ext_upper,
-                                        meta,
-                                    } => {
-                                        ui.strong(format!("📷 {}", name));
-                                        ui.weak(format!("{} (EXIF)", ext_upper));
-                                        render_photo_meta_lines(ui, meta, lang);
-                                    }
-                                    PreviewState::Video {
-                                        name,
-                                        info,
-                                        size_bytes,
-                                        thumb,
-                                        loading_thumb,
-                                    } => {
-                                        ui.strong(format!("🎬 {}", name));
-                                        if let Some((tex, tex_size)) = thumb {
-                                            let max_w = ui.available_width().max(80.0);
-                                            let max_h = 155.0;
-                                            let scale = (max_w / tex_size.x)
-                                                .min(max_h / tex_size.y)
-                                                .min(1.0);
-                                            let draw_size = *tex_size * scale;
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                draw_size,
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().image(
-                                                tex.id(),
-                                                rect,
-                                                egui::Rect::from_min_max(
-                                                    egui::pos2(0.0, 0.0),
-                                                    egui::pos2(1.0, 1.0),
-                                                ),
-                                                egui::Color32::WHITE,
-                                            );
-                                        } else if *loading_thumb {
-                                            ui.horizontal(|ui| {
-                                                ui.spinner();
-                                                ui.weak(lang.tr(
-                                                    "Загрузка кадра (ffmpeg)...",
-                                                    "Extracting video frame (ffmpeg)...",
-                                                ));
-                                            });
-                                        }
-                                        if let Some((w, h)) = info.dimensions() {
-                                            let res_lbl = info
-                                                .resolution_label()
-                                                .map(|r| format!(" ({})", r))
-                                                .unwrap_or_default();
-                                            let hdr_lbl = info
-                                                .hdr
-                                                .as_ref()
-                                                .map(|h| format!(" • {}", h))
-                                                .unwrap_or_default();
-                                            ui.label(format!(
-                                                "{} × {} px{}{}",
-                                                w, h, res_lbl, hdr_lbl
-                                            ));
-                                        }
-                                        let mut video_parts = Vec::new();
-                                        if let Some(vc) = &info.video_codec {
-                                            video_parts.push(vc.clone());
-                                        }
-                                        if let Some(fps) = info.fps_tag() {
-                                            video_parts.push(fps);
-                                        }
-                                        if !video_parts.is_empty() {
-                                            ui.label(format!(
-                                                "{}: {}",
-                                                lang.tr("Видео", "Video"),
-                                                video_parts.join(" • ")
-                                            ));
-                                        }
-                                        let mut audio_parts = Vec::new();
-                                        if let Some(ac) = &info.audio_codec {
-                                            audio_parts.push(ac.clone());
-                                        }
-                                        if let Some(ch) = info.audio_channels_tag() {
-                                            audio_parts.push(ch);
-                                        }
-                                        if !audio_parts.is_empty() {
-                                            ui.label(format!(
-                                                "{}: {}",
-                                                lang.tr("Аудио", "Audio"),
-                                                audio_parts.join(" • ")
-                                            ));
-                                        }
-                                        let mut meta_parts = Vec::new();
-                                        if let Some(dur) = info.duration_display() {
-                                            meta_parts.push(format!("⏱ {}", dur));
-                                        }
-                                        if let Some(br) = info.bitrate_tag() {
-                                            meta_parts.push(br);
-                                        } else if *size_bytes > 0 {
-                                            meta_parts.push(Self::format_size(*size_bytes, false));
-                                        }
-                                        if !meta_parts.is_empty() {
-                                            ui.label(meta_parts.join("  •  "));
-                                        }
-                                        if let Some(rd) = &info.recorded_date {
-                                            ui.weak(format!(
-                                                "📅 {}: {}",
-                                                lang.tr("Дата записи", "Recorded"),
-                                                rd
-                                            ));
-                                        }
-                                        let cont = info.container.as_deref().unwrap_or("Video");
-                                        ui.weak(format!(
-                                            "{}: {} ({})",
-                                            lang.tr("Контейнер", "Container"),
-                                            cont,
-                                            info.source.label()
-                                        ));
-                                    }
-                                    PreviewState::Audio {
-                                        name,
-                                        info,
-                                        size_bytes,
-                                        cover,
-                                    } => {
-                                        ui.strong(format!("🎵 {}", name));
-                                        if let Some((tex, tex_size)) = cover {
-                                            let max_w = ui.available_width().max(80.0);
-                                            let max_h = 150.0;
-                                            let scale = (max_w / tex_size.x)
-                                                .min(max_h / tex_size.y)
-                                                .min(1.0);
-                                            let draw_size = *tex_size * scale;
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                draw_size,
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().image(
-                                                tex.id(),
-                                                rect,
-                                                egui::Rect::from_min_max(
-                                                    egui::pos2(0.0, 0.0),
-                                                    egui::pos2(1.0, 1.0),
-                                                ),
-                                                egui::Color32::WHITE,
-                                            );
-                                        }
-                                        if info.artist.is_some() || info.title.is_some() {
-                                            ui.label(format!(
-                                                "{} — {}",
-                                                info.artist.as_deref().unwrap_or("?"),
-                                                info.title.as_deref().unwrap_or("?")
-                                            ));
-                                        }
-                                        let mut alb_parts = Vec::new();
-                                        if let Some(al) = &info.album {
-                                            alb_parts.push(al.clone());
-                                        }
-                                        if let Some(y) = &info.year {
-                                            alb_parts.push(y.clone());
-                                        }
-                                        if let Some(tr) = info.track_tag() {
-                                            alb_parts.push(format!("#{}", tr));
-                                        }
-                                        if !alb_parts.is_empty() {
-                                            ui.weak(alb_parts.join("  •  "));
-                                        }
-                                        if let Some(g) = &info.genre {
-                                            ui.weak(format!("{}: {}", lang.tr("Жанр", "Genre"), g));
-                                        }
-                                        let mut tech = Vec::new();
-                                        if let Some(dur) = info.duration_display() {
-                                            tech.push(format!("⏱ {}", dur));
-                                        }
-                                        if let Some(br) = info.bitrate_tag() {
-                                            tech.push(br);
-                                        }
-                                        if let Some(sr) = info.sample_rate_tag() {
-                                            tech.push(sr);
-                                        }
-                                        if let Some(fmt) = &info.format {
-                                            tech.push(fmt.clone());
-                                        } else if *size_bytes > 0 {
-                                            tech.push(Self::format_size(*size_bytes, false));
-                                        }
-                                        if !tech.is_empty() {
-                                            ui.label(tech.join(" • "));
-                                        }
-                                    }
-                                    PreviewState::Document {
-                                        name,
-                                        ext_upper,
-                                        meta,
-                                    } => {
-                                        ui.strong(format!("📄 {}", name));
-                                        ui.weak(format!("{} (Doc)", ext_upper));
-                                        if let Some(t) = &meta.title {
-                                            ui.label(format!("{}: {}", lang.tr("Заголовок", "Title"), t));
-                                        }
-                                        if let Some(a) = &meta.author {
-                                            ui.weak(format!("{}: {}", lang.tr("Автор", "Author"), a));
-                                        }
-                                        if let Some(p) = meta.pages {
-                                            ui.weak(format!("{}: {}", lang.tr("Страниц", "Pages"), p));
-                                        }
-                                        if meta.title.is_none() && meta.author.is_none() && meta.pages.is_none() {
-                                            ui.weak(lang.tr("Метаданные документа не найдены.", "No document metadata found."));
-                                        }
-                                    }
-                                    PreviewState::Archive {
-                                        name,
-                                        total_entries,
-                                        entries,
-                                    } => {
-                                        ui.strong(format!("🗜 {}", name));
-                                        ui.weak(match lang {
-                                            Lang::Ru => format!("Объектов в архиве: {}", total_entries),
-                                            Lang::En => format!("Archive entries: {}", total_entries),
-                                        });
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("zip_preview_scroll")
-                                            .max_height(130.0)
-                                            .show(ui, |ui| {
-                                                for item_name in entries {
-                                                    ui.weak(item_name);
-                                                }
-                                            });
-                                    }
-                                    PreviewState::Text {
-                                        name,
-                                        content,
-                                        truncated,
-                                    } => {
-                                        ui.strong(format!("📄 {}", name));
-                                        if *truncated {
-                                            ui.weak(lang.tr(
-                                                "Первые 4 КБ текста:",
-                                                "First 4 KB of text:",
-                                            ));
-                                        }
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("text_preview_scroll")
-                                            .max_height(150.0)
-                                            .show(ui, |ui| {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(content)
-                                                            .monospace()
-                                                            .size(12.5),
-                                                    )
-                                                    .wrap(),
-                                                );
-                                            });
-                                    }
-                                    PreviewState::BinaryOrOther { name, info } => {
-                                        ui.strong(format!("📄 {}", name));
-                                        ui.label(info);
-                                    }
-                                }
-
-                                if let Some(sel_path) = &self.selected_path {
-                                    ui.add_space(6.0);
-                                    ui.horizontal_wrapped(|ui| {
-                                        if ui.button(lang.tr("🚀 Открыть", "🚀 Open")).clicked()
-                                        {
-                                            open_sys_target = Some(sel_path.clone());
-                                        }
-                                        if sel_path.is_file()
-                                            && ui.button(lang.tr("👁 Lister (F3)", "👁 Lister (F3)")).clicked()
-                                        {
-                                            open_lister_target = Some(sel_path.clone());
-                                        }
-                                        if ui
-                                            .button(lang.tr("🗑 В Корзину", "🗑 Trash"))
-                                            .clicked()
-                                        {
-                                            single_trash_target = Some(sel_path.clone());
-                                        }
-                                    });
+                                let mut nav_folder: Option<PathBuf> = None;
+                                render_preview_panel_body(
+                                    ui,
+                                    &self.preview_state,
+                                    &self.selected_path,
+                                    lang,
+                                    is_dark,
+                                    false,
+                                    &mut nav_folder,
+                                    &mut open_sys_target,
+                                    &mut open_lister_target,
+                                    &mut single_trash_target,
+                                );
+                                if let Some(nf) = nav_folder {
+                                    navigate_to = Some((self.active_pane, nf));
                                 }
                             });
 
@@ -8247,6 +9711,49 @@ impl eframe::App for ReStemApp {
                         .show(ui, |ui| {
                             let combo_w = (ui.available_width() - 24.0).max(160.0);
 
+                            // 0. Условное применение (If/Else)
+                            card_frame(is_dark).show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                section_title(
+                                    ui,
+                                    lang.tr("🎯 Условие правила (If)", "🎯 Rule Condition (If)"),
+                                    is_dark,
+                                );
+                                ui.add_space(4.0);
+                                egui::ComboBox::from_id_salt("cond_mode_cb")
+                                    .width(combo_w)
+                                    .selected_text(match self.condition_mode {
+                                        ConditionMode::None => lang.tr("Для всех отмеченных", "All checked items"),
+                                        ConditionMode::ExtIs => lang.tr("Если расширение равно", "If extension is"),
+                                        ConditionMode::NameContains => lang.tr("Если имя содержит", "If name contains"),
+                                        ConditionMode::NameMatchesRegex => lang.tr("Если имя подходит под Regex", "If name matches Regex"),
+                                        ConditionMode::SizeGreaterKb => lang.tr("Если размер >= КБ", "If size >= KB"),
+                                        ConditionMode::SizeLessKb => lang.tr("Если размер <= КБ", "If size <= KB"),
+                                        ConditionMode::OnlyFiles => lang.tr("Только файлы", "Only files"),
+                                        ConditionMode::OnlyDirs => lang.tr("Только папки", "Only folders"),
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::None, lang.tr("Для всех отмеченных", "All checked items")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::ExtIs, lang.tr("Если расширение равно", "If extension is")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::NameContains, lang.tr("Если имя содержит", "If name contains")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::NameMatchesRegex, lang.tr("Если имя подходит под Regex", "If name matches Regex")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::SizeGreaterKb, lang.tr("Если размер >= КБ", "If size >= KB")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::SizeLessKb, lang.tr("Если размер <= КБ", "If size <= KB")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::OnlyFiles, lang.tr("Только файлы", "Only files")).changed();
+                                        needs_recalc |= ui.selectable_value(&mut self.condition_mode, ConditionMode::OnlyDirs, lang.tr("Только папки", "Only folders")).changed();
+                                    });
+                                if !matches!(self.condition_mode, ConditionMode::None | ConditionMode::OnlyFiles | ConditionMode::OnlyDirs) {
+                                    needs_recalc |= ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut self.condition_arg)
+                                                .hint_text(lang.tr("Значение условия...", "Condition value...")),
+                                        )
+                                        .changed();
+                                }
+                            });
+
+                            ui.add_space(8.0);
+
                             // 1. Поиск и замена + доп. шаги
                             card_frame(is_dark).show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
@@ -8270,10 +9777,39 @@ impl eframe::App for ReStemApp {
                                 });
                                 ui.add_space(4.0);
                                 ui.label(lang.tr("Найти текст:", "Find text:"));
-                                needs_recalc |= ui.text_edit_singleline(&mut self.find_str).changed();
+                                ui.horizontal(|ui| {
+                                    needs_recalc |= ui
+                                        .add(egui::TextEdit::singleline(&mut self.find_str).desired_width((ui.available_width() - 32.0).max(110.0)))
+                                        .changed();
+                                    if !self.hist_find.is_empty() {
+                                        ui.menu_button("🕘", |ui| {
+                                            for h in &self.hist_find {
+                                                if ui.button(h).clicked() {
+                                                    self.find_str = h.clone();
+                                                    needs_recalc = true;
+                                                    ui.close_menu();
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
                                 ui.label(lang.tr("Заменить на:", "Replace with:"));
-                                needs_recalc |=
-                                    ui.text_edit_singleline(&mut self.replace_str).changed();
+                                ui.horizontal(|ui| {
+                                    needs_recalc |= ui
+                                        .add(egui::TextEdit::singleline(&mut self.replace_str).desired_width((ui.available_width() - 32.0).max(110.0)))
+                                        .changed();
+                                    if !self.hist_replace.is_empty() {
+                                        ui.menu_button("🕘", |ui| {
+                                            for h in &self.hist_replace {
+                                                if ui.button(h).clicked() {
+                                                    self.replace_str = h.clone();
+                                                    needs_recalc = true;
+                                                    ui.close_menu();
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
                                 needs_recalc |= ui
                                     .checkbox(
                                         &mut self.use_regex,
@@ -8484,6 +10020,25 @@ impl eframe::App for ReStemApp {
                                         ),
                                     )
                                     .changed();
+                                needs_recalc |= ui
+                                    .checkbox(
+                                        &mut self.normalize_yo_e,
+                                        lang.tr(
+                                            "🔤 Ё → Е и типографика («» — … → \" - ...)",
+                                            "🔤 Normalize Ё→Е & quotes/dashes",
+                                        ),
+                                    )
+                                    .changed();
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(lang.tr("📅 Даты в имени:", "📅 Dates in name:"));
+                                    ui.label(lang.tr("±дн:", "±days:"));
+                                    needs_recalc |= ui
+                                        .add(egui::DragValue::new(&mut self.date_in_name_shift_days).range(-3650..=3650))
+                                        .changed();
+                                    needs_recalc |= ui
+                                        .checkbox(&mut self.date_in_name_reformat, "→ YYYY-MM-DD")
+                                        .changed();
+                                });
                                 ui.horizontal(|ui| {
                                     ui.label(lang.tr("⇄ Обмен по разд.:", "⇄ Swap by delim:"));
                                     needs_recalc |= ui
@@ -8520,13 +10075,41 @@ impl eframe::App for ReStemApp {
                                 ui.add_space(4.0);
                                 egui::Grid::new("prefix_grid").num_columns(2).show(ui, |ui| {
                                     ui.label(lang.tr("Префикс:", "Prefix:"));
-                                    needs_recalc |=
-                                        ui.text_edit_singleline(&mut self.prefix).changed();
+                                    ui.horizontal(|ui| {
+                                        needs_recalc |= ui
+                                            .add(egui::TextEdit::singleline(&mut self.prefix).desired_width((ui.available_width() - 32.0).max(90.0)))
+                                            .changed();
+                                        if !self.hist_prefix.is_empty() {
+                                            ui.menu_button("🕘", |ui| {
+                                                for h in &self.hist_prefix {
+                                                    if ui.button(h).clicked() {
+                                                        self.prefix = h.clone();
+                                                        needs_recalc = true;
+                                                        ui.close_menu();
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    });
                                     ui.end_row();
 
                                     ui.label(lang.tr("Суффикс:", "Suffix:"));
-                                    needs_recalc |=
-                                        ui.text_edit_singleline(&mut self.suffix).changed();
+                                    ui.horizontal(|ui| {
+                                        needs_recalc |= ui
+                                            .add(egui::TextEdit::singleline(&mut self.suffix).desired_width((ui.available_width() - 32.0).max(90.0)))
+                                            .changed();
+                                        if !self.hist_suffix.is_empty() {
+                                            ui.menu_button("🕘", |ui| {
+                                                for h in &self.hist_suffix {
+                                                    if ui.button(h).clicked() {
+                                                        self.suffix = h.clone();
+                                                        needs_recalc = true;
+                                                        ui.close_menu();
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    });
                                     ui.end_row();
 
                                     ui.label(lang.tr("Вставить текст:", "Insert text:"));
@@ -8728,6 +10311,24 @@ impl eframe::App for ReStemApp {
                                             )
                                             .changed();
                                     });
+
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(lang.tr("Стиль:", "Style:"));
+                                    egui::ComboBox::from_id_salt("num_style_cb")
+                                        .width((combo_w - 60.0).max(120.0))
+                                        .selected_text(match self.num_style {
+                                            NumStyle::Digits => lang.tr("001, 002 (Цифры)", "001, 002 (Digits)"),
+                                            NumStyle::AlphaUpper => "A, B, C ... Z, AA",
+                                            NumStyle::AlphaLower => "a, b, c ... z, aa",
+                                            NumStyle::RomanUpper => lang.tr("I, II, III, IV (Римские)", "I, II, III, IV (Roman)"),
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            needs_recalc |= ui.selectable_value(&mut self.num_style, NumStyle::Digits, lang.tr("001, 002 (Цифры)", "001, 002 (Digits)")).changed();
+                                            needs_recalc |= ui.selectable_value(&mut self.num_style, NumStyle::AlphaUpper, "A, B, C ... Z, AA").changed();
+                                            needs_recalc |= ui.selectable_value(&mut self.num_style, NumStyle::AlphaLower, "a, b, c ... z, aa").changed();
+                                            needs_recalc |= ui.selectable_value(&mut self.num_style, NumStyle::RomanUpper, lang.tr("I, II, III, IV (Римские)", "I, II, III, IV (Roman)")).changed();
+                                        });
+                                });
 
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(lang.tr("Старт:", "Start:"));
@@ -9143,6 +10744,46 @@ impl eframe::App for ReStemApp {
                 ui.add_space(4.0);
             }
 
+            if let Some((files, parent)) = self.dropped_files_pending.clone() {
+                card_frame(is_dark).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(80, 195, 245),
+                            match lang {
+                                Lang::Ru => format!("📥 Перетащено файлов: {} шт.", files.len()),
+                                Lang::En => format!("📥 Dropped files: {}", files.len()),
+                            },
+                        );
+                        if ui
+                            .small_button(lang.tr("📄 Загрузить только эти файлы", "📄 Load only dropped files"))
+                            .clicked()
+                        {
+                            let use_mi = self.use_external_mediainfo;
+                            let entries: Vec<FsEntry> = files
+                                .iter()
+                                .filter_map(|p| {
+                                    scanner::build_fs_entry(&parent, p, 0, None, use_mi)
+                                })
+                                .collect();
+                            self.load_search_results_to_pane(entries);
+                            self.dropped_files_pending = None;
+                        }
+                        if ui
+                            .small_button(lang.tr("📂 Открыть всю папку", "📂 Open parent folder"))
+                            .clicked()
+                        {
+                            let ap = self.active_pane;
+                            self.open_dir_in_pane(ap, parent, ctx);
+                            self.dropped_files_pending = None;
+                        }
+                        if ui.small_button("✖").clicked() {
+                            self.dropped_files_pending = None;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+
             ui.horizontal_wrapped(|ui| {
                 ui.heading(lang.tr("Файлы и папки для переименования", "Files to Rename"));
                 ui.weak(if self.dual_pane {
@@ -9162,6 +10803,8 @@ impl eframe::App for ReStemApp {
             let use_diff = self.inline_diff;
             let organize_enabled = self.organize_enabled;
             let compare_active = self.compare_active;
+            let show_ext_col = self.show_ext_col;
+            let quick_view = self.quick_view;
             let dual_pane = self.dual_pane;
             let cur_active = self.active_pane;
             let selected_path_snap = self.selected_path.clone();
@@ -9170,47 +10813,93 @@ impl eframe::App for ReStemApp {
             let drives_snap = self.drives.clone();
 
             let mut all_actions: Vec<(usize, PaneActions)> = Vec::new();
+            let mut qv_nav: Option<PathBuf> = None;
+            let mut qv_open: Option<PathBuf> = None;
+            let mut qv_lister: Option<PathBuf> = None;
+            let mut qv_trash: Option<PathBuf> = None;
 
             if dual_pane {
+                let preview_ref = &self.preview_state;
                 let (left_slice, right_slice) = self.panes.split_at_mut(1);
                 let left_pane = &mut left_slice[0];
                 let right_pane = &mut right_slice[0];
 
                 ui.columns(2, |cols| {
-                    let a0 = render_file_pane_ui(
-                        &mut cols[0],
-                        0,
-                        left_pane,
-                        true,
-                        cur_active == 0,
-                        is_dark,
-                        lang,
-                        use_diff,
-                        organize_enabled,
-                        compare_active,
-                        &drives_snap,
-                        &selected_path_snap,
-                        &editing_path_snap,
-                        &mut editing_buf,
-                    );
-                    let a1 = render_file_pane_ui(
-                        &mut cols[1],
-                        1,
-                        right_pane,
-                        true,
-                        cur_active == 1,
-                        is_dark,
-                        lang,
-                        use_diff,
-                        organize_enabled,
-                        compare_active,
-                        &drives_snap,
-                        &selected_path_snap,
-                        &editing_path_snap,
-                        &mut editing_buf,
-                    );
-                    all_actions.push((0, a0));
-                    all_actions.push((1, a1));
+                    if quick_view && cur_active == 1 {
+                        pane_card_frame(is_dark, false, true).show(&mut cols[0], |ui| {
+                            section_title(ui, lang.tr("👁 Quick View (Ctrl+Q)", "👁 Quick View (Ctrl+Q)"), is_dark);
+                            ui.separator();
+                            render_preview_panel_body(
+                                ui,
+                                preview_ref,
+                                &selected_path_snap,
+                                lang,
+                                is_dark,
+                                true,
+                                &mut qv_nav,
+                                &mut qv_open,
+                                &mut qv_lister,
+                                &mut qv_trash,
+                            );
+                        });
+                    } else {
+                        let a0 = render_file_pane_ui(
+                            &mut cols[0],
+                            0,
+                            left_pane,
+                            true,
+                            cur_active == 0,
+                            is_dark,
+                            lang,
+                            use_diff,
+                            organize_enabled,
+                            compare_active,
+                            show_ext_col,
+                            &drives_snap,
+                            &selected_path_snap,
+                            &editing_path_snap,
+                            &mut editing_buf,
+                        );
+                        all_actions.push((0, a0));
+                    }
+
+                    if quick_view && cur_active == 0 {
+                        pane_card_frame(is_dark, false, true).show(&mut cols[1], |ui| {
+                            section_title(ui, lang.tr("👁 Quick View (Ctrl+Q)", "👁 Quick View (Ctrl+Q)"), is_dark);
+                            ui.separator();
+                            render_preview_panel_body(
+                                ui,
+                                preview_ref,
+                                &selected_path_snap,
+                                lang,
+                                is_dark,
+                                true,
+                                &mut qv_nav,
+                                &mut qv_open,
+                                &mut qv_lister,
+                                &mut qv_trash,
+                            );
+                        });
+                    } else {
+                        let a1 = render_file_pane_ui(
+                            &mut cols[1],
+                            1,
+                            right_pane,
+                            true,
+                            cur_active == 1,
+                            is_dark,
+                            lang,
+                            use_diff,
+                            organize_enabled,
+                            compare_active,
+                            show_ext_col,
+                            &drives_snap,
+                            &selected_path_snap,
+                            &editing_path_snap,
+                            &mut editing_buf,
+                        );
+                        all_actions.push((1, a1));
+                    }
                 });
             } else {
                 let a0 = render_file_pane_ui(
@@ -9224,12 +10913,26 @@ impl eframe::App for ReStemApp {
                     use_diff,
                     organize_enabled,
                     false,
+                    show_ext_col,
                     &drives_snap,
                     &selected_path_snap,
                     &editing_path_snap,
                     &mut editing_buf,
                 );
                 all_actions.push((0, a0));
+            }
+
+            if let Some(d) = qv_nav {
+                self.open_dir_in_pane(cur_active, d, ctx);
+            }
+            if let Some(t) = qv_open {
+                open_in_system(&t);
+            }
+            if let Some(t) = qv_lister {
+                self.open_lister_on(t);
+            }
+            if let Some(t) = qv_trash {
+                self.delete_paths_to_trash(vec![t], ctx);
             }
 
             if editing_path_snap.is_some() {

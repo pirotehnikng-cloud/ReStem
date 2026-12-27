@@ -1210,6 +1210,106 @@ pub fn write_mp3_id3v23(
     Ok(())
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedFilenameTags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub year: Option<String>,
+    pub track: Option<String>,
+    pub genre: Option<String>,
+}
+
+/// Parses ID3-like fields from a filename stem using placeholders:
+/// `{track}`, `{artist}`, `{title}`, `{album}`, `{year}`, `{genre}`, `{ignore}` / `{_}`.
+pub fn parse_tags_from_filename(stem: &str, pattern: &str) -> Option<ParsedFilenameTags> {
+    let pat = pattern.trim();
+    if pat.is_empty() {
+        return None;
+    }
+
+    let mut regex_src = String::from("^");
+    let mut group_fields: Vec<&'static str> = Vec::new();
+    let mut rest = pat;
+
+    while !rest.is_empty() {
+        if let Some(open_idx) = rest.find('{') {
+            if open_idx > 0 {
+                regex_src.push_str(&regex::escape(&rest[..open_idx]));
+            }
+            let after_open = &rest[open_idx + 1..];
+            if let Some(close_idx) = after_open.find('}') {
+                let tag = after_open[..close_idx].trim().to_ascii_lowercase();
+                let is_last = close_idx + 1 == after_open.len();
+                match tag.as_str() {
+                    "track" => {
+                        regex_src.push_str(r"(\d{1,3})");
+                        group_fields.push("track");
+                    }
+                    "year" => {
+                        regex_src.push_str(r"(\d{4})");
+                        group_fields.push("year");
+                    }
+                    "artist" => {
+                        regex_src.push_str(if is_last { "(.+)" } else { "(.+?)" });
+                        group_fields.push("artist");
+                    }
+                    "title" => {
+                        regex_src.push_str(if is_last { "(.+)" } else { "(.+?)" });
+                        group_fields.push("title");
+                    }
+                    "album" => {
+                        regex_src.push_str(if is_last { "(.+)" } else { "(.+?)" });
+                        group_fields.push("album");
+                    }
+                    "genre" => {
+                        regex_src.push_str(if is_last { "(.+)" } else { "(.+?)" });
+                        group_fields.push("genre");
+                    }
+                    "ignore" | "_" => {
+                        regex_src.push_str(".*?");
+                    }
+                    other => {
+                        regex_src.push_str(&regex::escape(&format!("{{{}}}", other)));
+                    }
+                }
+                rest = &after_open[close_idx + 1..];
+            } else {
+                regex_src.push_str(&regex::escape(&rest[open_idx..]));
+                break;
+            }
+        } else {
+            regex_src.push_str(&regex::escape(rest));
+            break;
+        }
+    }
+    regex_src.push('$');
+
+    let re = regex::Regex::new(&regex_src).ok()?;
+    let caps = re.captures(stem.trim())?;
+
+    let mut parsed = ParsedFilenameTags::default();
+    for (i, field) in group_fields.iter().enumerate() {
+        let Some(m) = caps.get(i + 1) else {
+            continue;
+        };
+        let val = m.as_str().trim().to_string();
+        if val.is_empty() {
+            continue;
+        }
+        match *field {
+            "title" => parsed.title = Some(val),
+            "artist" => parsed.artist = Some(val),
+            "album" => parsed.album = Some(val),
+            "year" => parsed.year = Some(val),
+            "track" => parsed.track = Some(val),
+            "genre" => parsed.genre = Some(val),
+            _ => {}
+        }
+    }
+    Some(parsed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1385,6 +1485,16 @@ mod tests {
         assert_eq!(info.year.as_deref(), Some("2026"));
         assert_eq!(info.track, Some(4));
         assert_eq!(info.genre.as_deref(), Some("Electronic"));
+
+        let parsed = parse_tags_from_filename(
+            "04. Synth Artist - Midnight Love (2026)",
+            "{track}. {artist} - {title} ({year})",
+        )
+        .unwrap();
+        assert_eq!(parsed.track.as_deref(), Some("04"));
+        assert_eq!(parsed.artist.as_deref(), Some("Synth Artist"));
+        assert_eq!(parsed.title.as_deref(), Some("Midnight Love"));
+        assert_eq!(parsed.year.as_deref(), Some("2026"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

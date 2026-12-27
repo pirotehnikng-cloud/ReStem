@@ -1,5 +1,41 @@
 # История изменений / Changelog — ReStem
 
+## [v1.9.0] — 2026-12-27
+### 🇷🇺 Что нового
+* **Визуальный поиск похожих фото (`dHash`), пакетный Конвертер и EXIF-автоповорот:**
+  * В окно **«🧬 Дубликаты»** добавлена вторая вкладка **«🖼 Похожие фото (dHash)»** с настраиваемым порогом схожести (70–99%), группировкой и безопасным удалением копий в Корзину.
+  * Новый инструмент **«🖼 Конвертер фото и ресайз»**: пакетная конвертация `JPG`/`PNG`/`WebP`/`BMP`, ограничение максимального размера (1280 / 1920 / 4K), ползунок качества JPEG, автоповорот пикселей по EXIF Orientation и сохранение в подпапку.
+* **Quick View (`Ctrl+Q`), Подсветка синтаксиса в Lister (`F3`), Сравнение по `SHA-256` и колонка `.ext`:**
+  * **Quick View (`Ctrl+Q`):** противоположная панель в двухпанельном режиме показывает крупный живой предпросмотр фото (с EXIF/GPS), видео, аудио-обложек, архивов и кода по мере перемещения курсора.
+  * **Подсветка синтаксиса в Lister (`F3`) и Quick View** для `.json`, `.rs`, `.py`, `.js`, `.ts`, `.xml`, `.html`, `.md`, `.ini`, `.toml`, `.yml`, `.bat`, `.sh`, `.ps1`.
+  * Режим сравнения папок по содержимому (**`SHA-256`**) и опциональная отдельная колонка расширения **`.ext`** в таблице.
+* **Архивы `.tar.gz`, Разбиение/склейка `.001`, Из имени → MP3 ID3, Внешний редактор и Watch-режим:**
+  * Упаковка в **`.tar.gz` / `.tgz`** (в дополнение к `.zip`) прямо в окне `Alt+F5`.
+  * **«✂ Разбить / Склеить файлы»:** разрезание больших файлов на тома `.001`/`.002` + файл манифеста `.crc` и обратная склейка с проверкой `CRC32`.
+  * Парсер **«📥 Из имени файла → ID3v2.3»** внутри окна `🕒 Даты/ID3` (шаблон вроде `{track}. {artist} - {title}`).
+  * **«✏ Внешний редактор имён»** (редактирование отмеченных строк во внешнем `.txt` с обратной загрузкой) и **«👁 Мониторинг папки (Watch Mode)»** для автоматического переименования новых файлов по таймеру.
+  * Выбор при перетаскивании отдельных файлов (открыть всю папку или загрузить только перетащенные файлы), сгруппированное компактное меню панели (`☑ Выделение ▾`, `🛠 Инструменты ▾`, `⚙ Ещё ▾`) и окно настройки **«⌨ Горячие клавиши»**.
+* **Новые правила переименования:**
+  * **Условие правила (`If`)** (по расширению, подстроке, Regex, размеру, только файлы/папки), стили нумерации (**`001`**, **`A, B, C`**, **`a, b, c`**, **Римские `I, II, III`**), нормализация **`Ё → Е` и типографики**, парсер/сдвиг **дат в имени (`±дней` и `YYYY-MM-DD`)** и выпадающая **история последних 10 значений (`🕘`)** для Find/Replace/Prefix/Suffix.
+
+### 🇬🇧 What's New
+* **Similar Photo Finder (`dHash`), Batch Image Converter & EXIF Auto-Orientation:**
+  * Added **🖼 Similar Photos (dHash)** tab inside Duplicates modal with similarity threshold slider (70–99%), perceptual grouping, and Trash cleanup.
+  * Added **🖼 Batch Image Converter & Resize** (`JPG`/`PNG`/`WebP`/`BMP`, max dimension, JPEG quality slider, EXIF pixel auto-orientation, output subfolder).
+* **Quick View (`Ctrl+Q`), Syntax Highlighting in Lister (`F3`), `SHA-256` Folder Compare & `.ext` Column:**
+  * **Quick View (`Ctrl+Q`)** renders a large live preview of the selected file in the opposite pane.
+  * Lightweight **syntax highlighting** in Lister (`F3`) and Quick View for `.json`, `.rs`, `.py`, `.js`, `.ts`, `.xml`, `.html`, `.md`, `.ini`, `.toml`, `.yml`, `.bat`, `.sh`, `.ps1`.
+  * Content-based folder comparison (`SHA-256` toggle) and toggleable separate **`.ext`** column.
+* **`.tar.gz` Packing, File Split/Combine (`.001` + `.crc`), Filename → MP3 ID3, External Editor & Watch Folder:**
+  * Pack directly to **`.tar.gz` / `.tgz`** in `Alt+F5` Pack dialog.
+  * **✂ Split / Combine Large Files** into `.001`/`.002` volumes with `.crc` manifest and CRC32 verification.
+  * **📥 Filename → MP3 ID3v2.3** tag parser inside `🕒 Dates/ID3`.
+  * **✏ External Name Editor** (edit names in `.txt` and reload overrides) + **👁 Watch Folder Mode** periodic auto-renamer + Drag-and-Drop file list vs folder choice + **⌨ Customizable Hotkeys** + compact grouped toolbar menus.
+* **Advanced Rename Rules:**
+  * **Conditional Rules (`If`)**, **Alpha/Roman Numbering Styles** (`A..Z`, `a..z`, `I..IV`), **`Ё→Е` & Typography Normalization**, **Date-in-Name Parser/Shifter (`±days` & `YYYY-MM-DD`)**, and **Input History (`🕘`)** for Find/Replace/Prefix/Suffix.
+
+---
+
 ## [v1.8.1] — 2026-12-26
 ### 🇷🇺 Исправления
 * **Отображение папок и файлов, начинающихся с точки (`.`):** исправлен фильтр `is_entry_hidden`, из-за которого скрывались все папки с точкой в начале имени (`.github`, `.gemini`, `.config`, `.vscode` и др.). Теперь по умолчанию скрываются только служебные каталоги (`.git`, `.svn`, `.hg`, `node_modules`, `$RECYCLE.BIN`, `System Volume Information`) и системные/скрытые объекты Windows, а состояние переключателя **«Скрыть .git/сист.»** сохраняется между запусками.

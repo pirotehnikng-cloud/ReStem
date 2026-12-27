@@ -62,6 +62,7 @@ pub enum CompareStatus {
     Newer,
     Older,
     DiffSize,
+    DiffContent,
     Same,
 }
 
@@ -1011,24 +1012,54 @@ pub fn compute_pane_comparison(
     left: &[FsEntry],
     right: &[FsEntry],
 ) -> (HashMap<PathBuf, CompareStatus>, HashMap<PathBuf, CompareStatus>) {
-    let mut right_map: HashMap<String, (u64, u64)> = HashMap::new();
+    compute_pane_comparison_with_hash(left, right, false)
+}
+
+pub fn compute_pane_comparison_with_hash(
+    left: &[FsEntry],
+    right: &[FsEntry],
+    by_content: bool,
+) -> (HashMap<PathBuf, CompareStatus>, HashMap<PathBuf, CompareStatus>) {
+    let mut right_map: HashMap<String, (u64, u64, &PathBuf)> = HashMap::new();
     for e in right {
         if !e.is_dir {
-            right_map.insert(e.name.to_lowercase(), (e.size, e.modified_ts));
+            right_map.insert(e.name.to_lowercase(), (e.size, e.modified_ts, &e.path));
         }
     }
 
-    let mut left_map: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut left_map: HashMap<String, (u64, u64, &PathBuf)> = HashMap::new();
     for e in left {
         if !e.is_dir {
-            left_map.insert(e.name.to_lowercase(), (e.size, e.modified_ts));
+            left_map.insert(e.name.to_lowercase(), (e.size, e.modified_ts, &e.path));
         }
     }
 
-    let classify = |mine: &FsEntry, other: Option<&(u64, u64)>| -> CompareStatus {
-        let Some(&(o_size, o_ts)) = other else {
+    let mut hash_cache: HashMap<PathBuf, Option<String>> = HashMap::new();
+    let mut sha_for = |p: &PathBuf| -> Option<String> {
+        if let Some(cached) = hash_cache.get(p) {
+            return cached.clone();
+        }
+        let res = crate::hash_utils::file_sha256_hex(p);
+        hash_cache.insert(p.clone(), res.clone());
+        res
+    };
+
+    let mut classify = |mine: &FsEntry, other: Option<&(u64, u64, &PathBuf)>| -> CompareStatus {
+        let Some(&(o_size, o_ts, o_path)) = other else {
             return CompareStatus::Unique;
         };
+        if by_content {
+            if mine.size != o_size {
+                return CompareStatus::DiffContent;
+            }
+            if let (Some(h1), Some(h2)) = (sha_for(&mine.path), sha_for(o_path)) {
+                return if h1 == h2 {
+                    CompareStatus::Same
+                } else {
+                    CompareStatus::DiffContent
+                };
+            }
+        }
         if mine.size == o_size && mine.modified_ts.abs_diff(o_ts) <= 2 {
             CompareStatus::Same
         } else if mine.modified_ts > o_ts.saturating_add(2) {
@@ -1264,5 +1295,32 @@ mod tests {
         );
         assert_eq!(plan.len(), 3);
         assert!(plan.iter().any(|i| i.kind == SyncActionKind::DeleteExtra && i.src == Path::new("R/only_r.txt")));
+
+        let dir = std::env::temp_dir().join(format!("restem_cmp_sha_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let dl = dir.join("L");
+        let dr = dir.join("R");
+        fs::create_dir_all(&dl).unwrap();
+        fs::create_dir_all(&dr).unwrap();
+        let pl_same = dl.join("eq.txt");
+        let pr_same = dr.join("eq.txt");
+        let pl_diff = dl.join("ne.txt");
+        let pr_diff = dr.join("ne.txt");
+        fs::write(&pl_same, b"12345").unwrap();
+        fs::write(&pr_same, b"12345").unwrap();
+        fs::write(&pl_diff, b"AAAAA").unwrap();
+        fs::write(&pr_diff, b"BBBBB").unwrap();
+        let l2 = vec![
+            dummy_entry(pl_same.clone(), "eq.txt", 5, 100),
+            dummy_entry(pl_diff.clone(), "ne.txt", 5, 100),
+        ];
+        let r2 = vec![
+            dummy_entry(pr_same.clone(), "eq.txt", 5, 999),
+            dummy_entry(pr_diff.clone(), "ne.txt", 5, 100),
+        ];
+        let (cl, _) = compute_pane_comparison_with_hash(&l2, &r2, true);
+        assert_eq!(cl.get(&pl_same), Some(&CompareStatus::Same));
+        assert_eq!(cl.get(&pl_diff), Some(&CompareStatus::DiffContent));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
