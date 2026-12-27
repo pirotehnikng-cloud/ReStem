@@ -1248,7 +1248,7 @@ pub fn matches_condition(cfg: &RenameConfig, entry: &FsEntry) -> bool {
             if arg.is_empty() {
                 return true;
             }
-            Regex::new(arg)
+            regex::Regex::new(arg)
                 .map(|r| r.is_match(&entry.name))
                 .unwrap_or(true)
         }
@@ -1317,7 +1317,7 @@ pub fn transform_dates_in_stem(stem: &str, reformat_to_iso: bool, shift_days: i3
         return stem.to_string();
     }
     // 1) YYYY-MM-DD or YYYY.MM.DD
-    let mut s = if let Ok(re_iso) = Regex::new(r"\b(\d{4})[.\-](\d{2})[.\-](\d{2})\b") {
+    let mut s = if let Ok(re_iso) = regex::Regex::new(r"\b(\d{4})[.\-](\d{2})[.\-](\d{2})\b") {
         re_iso
             .replace_all(stem, |caps: &regex::Captures| {
                 let y = caps[1].parse::<i32>().unwrap_or(0);
@@ -1336,7 +1336,7 @@ pub fn transform_dates_in_stem(stem: &str, reformat_to_iso: bool, shift_days: i3
     };
 
     // 2) DD.MM.YYYY or DD-MM-YYYY
-    if let Ok(re_eu) = Regex::new(r"\b(\d{2})[.\-](\d{2})[.\-](\d{4})\b") {
+    if let Ok(re_eu) = regex::Regex::new(r"\b(\d{2})[.\-](\d{2})[.\-](\d{4})\b") {
         s = re_eu
             .replace_all(&s, |caps: &regex::Captures| {
                 let d = caps[1].parse::<i32>().unwrap_or(0);

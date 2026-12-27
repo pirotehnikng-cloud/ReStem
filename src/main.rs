@@ -7957,14 +7957,14 @@ impl eframe::App for ReStemApp {
                     });
 
                     ui.add_space(6.0);
+                    let watch_lbl = if self.watch_enabled {
+                        lang.tr("▶ Мониторинг АКТИВЕН", "▶ Watch Mode ACTIVE")
+                    } else {
+                        lang.tr("⏸ Включить авто-мониторинг", "⏸ Enable Watch Mode")
+                    };
                     ui.checkbox(
                         &mut self.watch_enabled,
-                        egui::RichText::new(if self.watch_enabled {
-                            lang.tr("▶ Мониторинг АКТИВЕН", "▶ Watch Mode ACTIVE")
-                        } else {
-                            lang.tr("⏸ Включить авто-мониторинг", "⏸ Enable Watch Mode")
-                        })
-                        .strong(),
+                        egui::RichText::new(watch_lbl).strong(),
                     );
                     if ui.button(lang.tr("Закрыть", "Close")).clicked() {
                         self.watch_modal_open = false;
@@ -7983,7 +7983,7 @@ impl eframe::App for ReStemApp {
                 "Q", "M", "P", "K", "D", "T", "W", "R", "O", "Z", "U",
                 "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "2", "Enter",
             ];
-            let mut row_editor = |ui: &mut egui::Ui, id: &str, title: &str, b: &mut HotkeyBinding| {
+            let row_editor = |ui: &mut egui::Ui, id: &str, title: &str, b: &mut HotkeyBinding| {
                 ui.label(title);
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut b.ctrl, "Ctrl");
