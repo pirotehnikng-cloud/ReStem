@@ -168,7 +168,7 @@ pub fn pack_to_zip_sync(
 }
 
 fn write_tar_header(
-    out: &mut impl io::Write,
+    out: &mut dyn io::Write,
     tar_name: &str,
     size: u64,
     mtime: u64,
@@ -184,9 +184,12 @@ fn write_tar_header(
     let name_bytes = clean.as_bytes();
     if name_bytes.len() <= 100 {
         hdr[..name_bytes.len()].copy_from_slice(name_bytes);
-    } else if let Some(split_pos) = clean[..name_bytes.len().min(155)].rfind('/') {
-        let prefix_b = clean[..split_pos].as_bytes();
-        let tail_b = clean[split_pos + 1..].as_bytes();
+    } else if let Some(split_pos) = name_bytes[..name_bytes.len().min(155)]
+        .iter()
+        .rposition(|&b| b == b'/')
+    {
+        let prefix_b = &name_bytes[..split_pos];
+        let tail_b = &name_bytes[split_pos + 1..];
         if prefix_b.len() <= 155 && tail_b.len() <= 100 {
             hdr[..tail_b.len()].copy_from_slice(tail_b);
             hdr[345..345 + prefix_b.len()].copy_from_slice(prefix_b);
@@ -219,12 +222,12 @@ fn write_tar_header(
 }
 
 fn add_path_to_tar(
-    out: &mut impl io::Write,
+    out: &mut dyn io::Write,
     tar_name: &str,
     src_path: &Path,
     cancel: &AtomicBool,
     done_count: &mut usize,
-    on_progress: &mut impl FnMut(usize, &str),
+    on_progress: &mut dyn FnMut(usize, &str),
 ) -> Result<bool, String> {
     if cancel.load(Ordering::Relaxed) {
         return Ok(true);

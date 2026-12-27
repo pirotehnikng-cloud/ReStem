@@ -2932,8 +2932,19 @@ impl ReStemApp {
         let excluded = HashSet::new();
         let overrides = HashMap::new();
         let mut hc = HashMap::new();
-        let (rows, _) = compute_preview(&entries, &cfg, &excluded, &overrides, &mut hc);
-        let ready: Vec<PreviewRow> = rows.into_iter().filter(|r| r.changed && r.issue == RowIssue::None).collect();
+        let summary = compute_preview(
+            Some(dir.as_path()),
+            &entries,
+            &excluded,
+            &overrides,
+            &cfg,
+            &mut hc,
+        );
+        let ready: Vec<PreviewRow> = summary
+            .rows
+            .into_iter()
+            .filter(|r| r.included && r.changed && r.issue == RowIssue::None)
+            .collect();
         if !ready.is_empty() {
             if let Ok(batch) = execute_rename_batch(&ready, self.lang) {
                 let cnt = batch.moves.len();
@@ -7940,7 +7951,7 @@ impl eframe::App for ReStemApp {
                                     lang.tr("(Текущие правила панели)", "(Active right-panel rules)"),
                                 );
                                 for p in &self.user_presets {
-                                    ui.selectable_value(&mut self.watch_preset, p.title.clone(), &p.title);
+                                    ui.selectable_value(&mut self.watch_preset, p.title.clone(), p.title.as_str());
                                 }
                             });
                     });
@@ -7980,7 +7991,7 @@ impl eframe::App for ReStemApp {
                     ui.checkbox(&mut b.shift, "Shift");
                     egui::ComboBox::from_id_salt(id)
                         .width(78.0)
-                        .selected_text(&b.key)
+                        .selected_text(b.key.as_str())
                         .show_ui(ui, |ui| {
                             for k in keys {
                                 ui.selectable_value(&mut b.key, k.to_string(), k);
@@ -9784,7 +9795,7 @@ impl eframe::App for ReStemApp {
                                     if !self.hist_find.is_empty() {
                                         ui.menu_button("🕘", |ui| {
                                             for h in &self.hist_find {
-                                                if ui.button(h).clicked() {
+                                                if ui.button(h.as_str()).clicked() {
                                                     self.find_str = h.clone();
                                                     needs_recalc = true;
                                                     ui.close_menu();
@@ -9801,7 +9812,7 @@ impl eframe::App for ReStemApp {
                                     if !self.hist_replace.is_empty() {
                                         ui.menu_button("🕘", |ui| {
                                             for h in &self.hist_replace {
-                                                if ui.button(h).clicked() {
+                                                if ui.button(h.as_str()).clicked() {
                                                     self.replace_str = h.clone();
                                                     needs_recalc = true;
                                                     ui.close_menu();
@@ -10082,7 +10093,7 @@ impl eframe::App for ReStemApp {
                                         if !self.hist_prefix.is_empty() {
                                             ui.menu_button("🕘", |ui| {
                                                 for h in &self.hist_prefix {
-                                                    if ui.button(h).clicked() {
+                                                    if ui.button(h.as_str()).clicked() {
                                                         self.prefix = h.clone();
                                                         needs_recalc = true;
                                                         ui.close_menu();
@@ -10101,7 +10112,7 @@ impl eframe::App for ReStemApp {
                                         if !self.hist_suffix.is_empty() {
                                             ui.menu_button("🕘", |ui| {
                                                 for h in &self.hist_suffix {
-                                                    if ui.button(h).clicked() {
+                                                    if ui.button(h.as_str()).clicked() {
                                                         self.suffix = h.clone();
                                                         needs_recalc = true;
                                                         ui.close_menu();
